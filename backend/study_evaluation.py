@@ -55,6 +55,16 @@ def group_summary(rows):
     }
 
 
+DIFFICULTIES = ('easy', 'hard')
+
+
+def cell(row):
+    """Cell of the 2x2 design: LLM suggestion correct/wrong x case easy/hard. None if either factor is unknown."""
+    if not has_reference(row) or row.get('difficulty') not in DIFFICULTIES:
+        return None
+    return ('ai_correct' if row.get('ai_code') == row['reference'] else 'ai_wrong') + '_' + row['difficulty']
+
+
 def evaluate(entries, questionnaires=()):
     entries = [row for row in entries if decided(row)]
     scored = [row for row in entries if outcome(row)]
@@ -68,6 +78,8 @@ def evaluate(entries, questionnaires=()):
         'final_correct': [row for row in scored if row['final_code'] == row['reference']],
         'final_wrong': [row for row in scored if row['final_code'] != row['reference']],
         'confirmed': [row for row in entries if row.get('decision') == 'confirmed'],
+        'easy': [row for row in scored if row.get('difficulty') == 'easy'],
+        'hard': [row for row in scored if row.get('difficulty') == 'hard'],
         'corrected': [row for row in entries if row.get('decision') == 'corrected'],
     }
     bins = []
@@ -89,8 +101,16 @@ def evaluate(entries, questionnaires=()):
                          'detected': sum(outcome(row) == 'detected' for row in rows),
                          'harmed': sum(outcome(row) == 'harmed' for row in rows),
                          'decisions': sorted(row['final_code'] for row in rows), **group_summary(rows)})
+    cells = []
+    for ai in ('ai_correct', 'ai_wrong'):
+        for difficulty in DIFFICULTIES:
+            rows = [row for row in entries if cell(row) == f'{ai}_{difficulty}']
+            counts = {name: sum(outcome(row) == name for row in rows) for name in outcomes}
+            cells.append({'ai': ai, 'difficulty': difficulty, 'cases': len({row['position'] for row in rows}), 'outcomes': counts, **group_summary(rows)})
     return {
         'sessions': len({row['session_id'] for row in entries}),
+        'cells': cells,
+        'unassigned': sum(cell(row) is None for row in scored),
         'decisions': len(entries),
         'outcomes': outcomes,
         'groups': {name: group_summary(rows) for name, rows in groups.items()},

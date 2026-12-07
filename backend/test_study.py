@@ -89,6 +89,11 @@ def test_full_study_flow(study):
     assert len(code) == 9 and code[4] == '-'
     assert admin.post('/api/study/admin/sessions', json={'case_set_id': case_set['id'], 'participant_code': 'p01'}).status_code == 409
     assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}", json=body).status_code == 409
+    # Difficulty labels (second factor of the 2x2 design) stay editable after real test runs.
+    labels = {'0': 'easy', '1': 'easy', '2': 'hard', '3': 'hard'}
+    assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}/difficulty", json={'difficulty': {'5': 'easy'}}).status_code == 422
+    assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}/difficulty", json={'difficulty': {'0': 'medium'}}).status_code == 422
+    assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}/difficulty", json={'difficulty': labels}).json()['difficulty'] == labels
     assert admin.delete(f"/api/study/admin/case-sets/{case_set['id']}").status_code == 409
     copy = admin.post(f"/api/study/admin/case-sets/{case_set['id']}/copy")
     assert copy.status_code == 201 and copy.json()['positions'] == [0, 1, 2, 3]
@@ -173,6 +178,11 @@ def test_full_study_flow(study):
     assert metrics['groups']['ai_wrong']['human_correct'] == 1 and metrics['groups']['final_correct']['certainty_normalized']['mean'] == pytest.approx(11 / 12)
     assert metrics['groups']['final_wrong']['certainty_normalized']['mean'] == 0.25
     assert metrics['questionnaire']['raw_tlx']['mean'] == pytest.approx(35)
+    cells = {(c['ai'], c['difficulty']): c for c in metrics['cells']}
+    assert cells[('ai_correct', 'easy')]['n'] == 1 and cells[('ai_correct', 'hard')]['n'] == 1
+    assert cells[('ai_wrong', 'easy')]['outcomes']['detected'] == 1 and cells[('ai_wrong', 'easy')]['human_accuracy'] == 1
+    assert cells[('ai_wrong', 'hard')]['outcomes']['adopted'] == 1 and cells[('ai_wrong', 'hard')]['human_accuracy'] == 0
+    assert metrics['unassigned'] == 0
     assert admin.get('/api/study/admin/evaluation', params={'include_pilot': True}).json()['metrics']['sessions'] == 1  # pilot not finished
     detail = admin.get(f'/api/study/admin/sessions/{session_id}').json()
     assert detail['session']['accuracy'] == 0.75 and detail['questionnaire']['usability'] == 4
@@ -180,6 +190,7 @@ def test_full_study_flow(study):
     assert [e['action'] for e in detail['events']][:3] == ['created', 'access', 'start']
     entries_csv = admin.get('/api/study/admin/export', params={'kind': 'entries'})
     assert entries_csv.headers['content-type'].startswith('text/csv') and 'participant_code' in entries_csv.text and entries_csv.text.count('\n') == 5
+    assert 'ai_wrong_hard' in entries_csv.text
     assert 'tlx_mental' in admin.get('/api/study/admin/export', params={'kind': 'questionnaires'}).text
     assert len(admin.get('/api/study/admin/export', params={'all_sessions': True}).json()['sessions']) == 2
 
@@ -258,12 +269,14 @@ def test_existing_study_tables_are_upgraded():
             c.execute(Path(study_api.__file__).with_name('schema.sql').read_text())
             # State of the first release: no shared codes and no stored access codes.
             c.execute('ALTER TABLE study_sessions DROP COLUMN invite_id, DROP COLUMN access_code')
+            c.execute('ALTER TABLE study_case_sets DROP COLUMN difficulty')
             c.execute('DROP TABLE study_invites')
             study_api._schema_ready = False
             study_api.ensure_schema(c)
             assert c.execute("SELECT to_regclass('study_invites') AS t").fetchone()['t'] is not None
             columns = {row['column_name'] for row in c.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='study_sessions'").fetchall()}
             assert {'invite_id', 'access_code'} <= columns
+            assert c.execute("SELECT count(*) AS n FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='study_case_sets' AND column_name='difficulty'").fetchone()['n'] == 1
     finally:
         with psycopg.connect(url, autocommit=True) as c:
             c.execute(f'DROP SCHEMA {schema} CASCADE')

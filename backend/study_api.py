@@ -58,7 +58,8 @@ def ensure_schema(connection):
     state = connection.execute(
         "SELECT to_regclass('study_access_tokens') IS NOT NULL AND to_regclass('study_invites') IS NOT NULL AND EXISTS ("
         "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'study_sessions' "
-        "AND column_name = 'invite_id') AS ready").fetchone()
+        "AND column_name = 'invite_id') AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+        "AND table_name = 'study_case_sets' AND column_name = 'difficulty') AS ready").fetchone()
     if not state['ready']:
         ddl = Path(__file__).with_name('schema.sql').read_text(encoding='utf-8').split(SCHEMA_MARKER, 1)[1].split('\n', 1)[1]
         connection.execute('SELECT pg_advisory_xact_lock(7342001)')
@@ -404,6 +405,9 @@ def candidates(run_id: uuid.UUID, connection: StudyDB):
     return {'items': items}
 
 
+Difficulty = dict[str, Literal['easy', 'hard']]
+
+
 class CaseSet(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: str = Field(min_length=1, max_length=150, pattern=r'\S')
@@ -411,6 +415,20 @@ class CaseSet(BaseModel):
     positions: list[int] = Field(min_length=1, max_length=MAX_CASES)
     threshold: float | None = Field(default=None, ge=0, le=1)
     note: str = Field(default='', max_length=2000)
+    # Difficulty per case (position as key): second factor of the 2x2 design next to LLM correct/wrong.
+    difficulty: Difficulty = Field(default_factory=dict)
+
+
+class CaseDifficulty(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    difficulty: Difficulty
+
+
+def clean_difficulty(positions, difficulty):
+    unknown = set(difficulty) - {str(position) for position in positions}
+    if unknown:
+        raise HTTPException(422, 'Schwierigkeit ist nur für ausgewählte Fälle möglich.')
+    return Jsonb(difficulty)
 
 
 def validate_positions(connection, run_id, positions):
@@ -445,8 +463,9 @@ def create_case_set(data: CaseSet, connection: StudyDB, user=Depends(admin_user)
     if not connection.execute('SELECT 1 FROM classification_runs WHERE id=%s', (data.run_id,)).fetchone():
         raise HTTPException(404, 'Lauf nicht gefunden.')
     validate_positions(connection, data.run_id, data.positions)
-    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,created_by) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
-                              (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(), user['id'])).fetchone()
+    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+                              (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
+                               clean_difficulty(data.positions, data.difficulty), user['id'])).fetchone()
 
 
 @app.put('/api/study/admin/case-sets/{case_set_id}', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -459,8 +478,19 @@ def update_case_set(case_set_id: int, data: CaseSet, connection: StudyDB):
     if data.run_id != current['run_id'] and connection.execute('SELECT 1 FROM study_sessions WHERE case_set_id=%s', (case_set_id,)).fetchone():
         raise HTTPException(409, 'Der Lauf kann nach den ersten Probeläufen nicht mehr gewechselt werden. Bitte ein neues Fallset anlegen.')
     validate_positions(connection, data.run_id, data.positions)
-    return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, updated_at=now() WHERE id=%s RETURNING *',
-                              (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(), case_set_id)).fetchone()
+    return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, difficulty=%s, updated_at=now() WHERE id=%s RETURNING *',
+                              (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
+                               clean_difficulty(data.positions, data.difficulty), case_set_id)).fetchone()
+
+
+@app.put('/api/study/admin/case-sets/{case_set_id}/difficulty', dependencies=[Depends(origin_check), Depends(admin_user)])
+def update_difficulty(case_set_id: int, data: CaseDifficulty, connection: StudyDB):
+    """Difficulty is an analysis label, not part of what participants see, so it stays editable after real test runs."""
+    current = connection.execute('SELECT positions FROM study_case_sets WHERE id=%s FOR UPDATE', (case_set_id,)).fetchone()
+    if not current:
+        raise HTTPException(404, 'Fallset nicht gefunden.')
+    return connection.execute('UPDATE study_case_sets SET difficulty=%s, updated_at=now() WHERE id=%s RETURNING *',
+                              (clean_difficulty(current['positions'], data.difficulty), case_set_id)).fetchone()
 
 
 @app.post('/api/study/admin/case-sets/{case_set_id}/copy', status_code=201, dependencies=[Depends(origin_check)])
@@ -469,8 +499,9 @@ def copy_case_set(case_set_id: int, connection: StudyDB, user=Depends(admin_user
     if not current:
         raise HTTPException(404, 'Fallset nicht gefunden.')
     name = (current['name'][:142] + ' (Kopie)')
-    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,created_by) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *',
-                              (name, current['run_id'], current['positions'], current['threshold'], current['note'], user['id'])).fetchone()
+    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+                              (name, current['run_id'], current['positions'], current['threshold'], current['note'], Jsonb(current['difficulty']),
+                               user['id'])).fetchone()
 
 
 @app.delete('/api/study/admin/case-sets/{case_set_id}', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -621,7 +652,8 @@ def entry_rows(connection, where='TRUE', params=()):
         'SELECT s.id AS session_id, s.participant_code, s.pilot, s.status, s.case_set_id, e.position, e.rank, i.name, i.reference, i.result, '
         'e.decision, e.final_code, e.certainty, e.rationale, e.active_ms, e.visits, jsonb_array_length(e.messages) AS chats, e.messages, '
         'e.first_shown_at, e.first_saved_at, e.last_saved_at, '
-        "(SELECT count(*) FROM study_events v WHERE v.session_id=e.session_id AND v.position=e.position AND v.action='save') AS saves "
+        "(SELECT count(*) FROM study_events v WHERE v.session_id=e.session_id AND v.position=e.position AND v.action='save') AS saves, "
+        "(SELECT c.difficulty ->> e.position::text FROM study_case_sets c WHERE c.id=s.case_set_id) AS difficulty "
         'FROM study_entries e JOIN study_sessions s ON s.id=e.session_id '
         'JOIN classification_run_items i ON i.run_id=s.run_id AND i.position=e.position '
         f'WHERE {where} ORDER BY s.created_at, e.rank', params).fetchall()
@@ -692,7 +724,8 @@ def evaluation(connection: StudyDB, case_set_id: int | None = None, include_pilo
     return {'metrics': study_evaluation.evaluate(entries, questionnaires), 'sessions': session_rows(connection, where, params)}
 
 
-ENTRY_COLUMNS = ['participant_code', 'pilot', 'session_id', 'case_set_id', 'rank', 'position', 'name', 'reference', 'ai_code', 'confidence',
+ENTRY_COLUMNS = ['participant_code', 'pilot', 'session_id', 'case_set_id', 'rank', 'position', 'name', 'reference', 'ai_code', 'ai_correct',
+                 'difficulty', 'cell', 'confidence',
                  'decision', 'final_code', 'correct', 'outcome', 'certainty', 'certainty_normalized', 'active_seconds', 'visits', 'chats',
                  'changes', 'rationale', 'first_shown_at', 'first_saved_at', 'last_saved_at']
 QUESTIONNAIRE_COLUMNS = ['participant_code', 'pilot', 'session_id', 'case_set_id', 'language', *[f'tlx_{s}' for s in study_evaluation.TLX_SCALES],
@@ -719,6 +752,8 @@ def export(connection: StudyDB, kind: Literal['json', 'entries', 'questionnaires
         params).fetchall()
     if kind == 'entries':
         for row in entries:
+            row['ai_correct'] = row['ai_code'] == row['reference'] if row['reference'] in CODES else None
+            row['cell'] = study_evaluation.cell(row)
             row['certainty_normalized'] = study_evaluation.certainty_normalized(row['certainty'])
             row['active_seconds'] = row['active_ms'] / 1000
         return csv_response(ENTRY_COLUMNS, entries, 'nutzerstudie-entscheidungen.csv')

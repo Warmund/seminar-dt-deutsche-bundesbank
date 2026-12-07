@@ -1,6 +1,6 @@
 """Descriptive metrics of the user study."""
 import pytest
-from study_evaluation import certainty_normalized, evaluate, outcome, raw_tlx
+from study_evaluation import cell, certainty_normalized, evaluate, outcome, raw_tlx
 
 
 def row(session, position, reference, ai, final, certainty=3, seconds=10, chats=0, confidence=0.5):
@@ -36,3 +36,13 @@ def test_evaluation_splits_time_chats_and_certainty():
 def test_questionnaire_scores():
     assert raw_tlx({'mental': 50, 'physical': 0, 'temporal': 50, 'performance': 100, 'effort': 50, 'frustration': 50}) == 50
     assert certainty_normalized(1) == 0 and certainty_normalized(5) == 1 and certainty_normalized(None) is None
+
+
+def test_cells_of_the_two_by_two_design():
+    assert cell({**row(1, 1, 'G', 'G', 'G'), 'difficulty': 'easy'}) == 'ai_correct_easy'
+    assert cell({**row(1, 1, 'C', 'G', 'C'), 'difficulty': 'hard'}) == 'ai_wrong_hard'
+    assert cell(row(1, 1, 'C', 'G', 'C')) is None and cell({**row(1, 1, '', 'G', 'C'), 'difficulty': 'easy'}) is None
+    result = evaluate([{**row(1, 1, 'C', 'G', 'G'), 'difficulty': 'hard'}, {**row(1, 2, 'G', 'G', 'G'), 'difficulty': 'easy'}, row(1, 3, 'A', 'A', 'A')])
+    cells = {(c['ai'], c['difficulty']): c for c in result['cells']}
+    assert cells[('ai_wrong', 'hard')]['outcomes']['adopted'] == 1 and cells[('ai_correct', 'easy')]['n'] == 1 and cells[('ai_wrong', 'easy')]['n'] == 0
+    assert result['unassigned'] == 1
