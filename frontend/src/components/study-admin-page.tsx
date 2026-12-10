@@ -13,16 +13,17 @@ import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { SECTION_CODES, TLX, TLX_SCALES, sectionName } from '@/lib/study-i18n'
-import { belowThreshold, suggest, summarize, type Candidate } from '@/lib/study-selection'
+import { belowThreshold, suggest, summarize, williams, type Candidate } from '@/lib/study-selection'
 
 type Run = { id: string; name: string; model: string; owner: string; done: number; total: number; created_at: string }
 type Level = 'easy' | 'hard'
-type CaseSet = { id: number; name: string; run_id: string; run_name: string; model: string; positions: number[]; threshold: number | null; note: string; difficulty: Record<string, Level>; sessions: number; real_sessions: number; locked: boolean; created_at: string; created_by_name: string }
+type OrderMode = 'random' | 'balanced'
+type CaseSet = { id: number; name: string; run_id: string; run_name: string; model: string; positions: number[]; threshold: number | null; note: string; difficulty: Record<string, Level>; order_mode: OrderMode; sessions: number; real_sessions: number; locked: boolean; created_at: string; created_by_name: string }
 type Session = {
   id: string; case_set_id: number; case_set_name: string; participant_code: string; language: 'de' | 'en'; pilot: boolean
   status: 'created' | 'running' | 'questionnaire' | 'completed' | 'aborted'; created_at: string; started_at: string | null; cases_finished_at: string | null; finished_at: string | null
   case_seconds: number | null; raw_tlx: number | null; usability: number | null; total: number; decided: number; correct: number; scored: number
-  accuracy: number | null; chats: number; active_seconds: number; created_by_name: string; access_code: string | null; invite_id: number | null
+  accuracy: number | null; chats: number; active_seconds: number; created_by_name: string; access_code: string | null; invite_id: number | null; order_index: number | null; order_mode: OrderMode
 }
 type Entry = {
   position: number; rank: number; name: string; reference: string; ai_code: string | null; confidence: number | null; decision: string | null; final_code: string | null
@@ -103,7 +104,7 @@ export function StudyAdminPage({ section }: { section: 'sets' | 'runs' | 'evalua
 // Fallsets
 // ---------------------------------------------------------------------------------------------------------------
 
-type Draft = { id?: number; name: string; note: string; run_id: string; threshold: number | null; positions: number[]; difficulty: Record<string, Level> }
+type Draft = { id?: number; name: string; note: string; run_id: string; threshold: number | null; positions: number[]; difficulty: Record<string, Level>; order_mode: OrderMode }
 const LEVEL: Record<Level, string> = { easy: 'Einfach', hard: 'Schwierig' }
 
 function CaseSetsSection() {
@@ -123,7 +124,7 @@ function CaseSetsSection() {
 
   async function copy(item: CaseSet) {
     setError('')
-    try { const created = await api<CaseSet>(`case-sets/${item.id}/copy`, 'POST'); await load(); setDraft({ ...created, note: created.note ?? '', difficulty: created.difficulty ?? {} }) } catch (e) { setError(e instanceof Error ? e.message : 'Kopieren fehlgeschlagen.') }
+    try { const created = await api<CaseSet>(`case-sets/${item.id}/copy`, 'POST'); await load(); setDraft({ ...created, note: created.note ?? '', difficulty: created.difficulty ?? {}, order_mode: created.order_mode ?? 'random' }) } catch (e) { setError(e instanceof Error ? e.message : 'Kopieren fehlgeschlagen.') }
   }
   async function confirmRemove() {
     if (!remove) return
@@ -133,7 +134,7 @@ function CaseSetsSection() {
 
   if (draft) return <CaseSetEditor draft={draft} runs={runs} onClose={async () => { setDraft(null); await load() }} />
   return <Page title="Fallsets" description="Fälle für die Nutzerstudie frei zusammenstellen. Alle Testläufe eines Fallsets sehen dieselben Fälle in zufälliger Reihenfolge."
-    actions={<Button disabled={!runs.length} onClick={() => setDraft({ name: '', note: '', run_id: runs[0]?.id ?? '', threshold: 0.8, positions: [], difficulty: {} })}><Plus data-icon="inline-start" />Neues Fallset</Button>}>
+    actions={<Button disabled={!runs.length} onClick={() => setDraft({ name: '', note: '', run_id: runs[0]?.id ?? '', threshold: 0.8, positions: [], difficulty: {}, order_mode: 'random' })}><Plus data-icon="inline-start" />Neues Fallset</Button>}>
     <ErrorBox error={error} />
     {!runs.length && <Alert><AlertDescription>Es gibt noch keinen Klassifikationslauf mit abgeschlossenen Ergebnissen.</AlertDescription></Alert>}
     <Card className="shadow-none"><CardContent>
@@ -142,12 +143,12 @@ function CaseSetsSection() {
           {sets.map(item => <TableRow key={item.id}>
             <TableCell className="py-4"><span className="font-medium">{item.name}</span>{item.note && <p className="mt-1 max-w-sm whitespace-normal text-xs text-muted-foreground">{item.note}</p>}</TableCell>
             <TableCell><span>{item.run_name}</span><p className="text-xs text-muted-foreground">{item.model}</p></TableCell>
-            <TableCell className="tabular-nums">{item.positions.length}<p className="text-xs text-muted-foreground">{Object.keys(item.difficulty ?? {}).length} mit Schwierigkeit</p></TableCell>
+            <TableCell className="tabular-nums">{item.positions.length}<p className="text-xs text-muted-foreground">{Object.keys(item.difficulty ?? {}).length} mit Schwierigkeit · {item.order_mode === 'balanced' ? 'ausbalanciert' : 'zufällig'}</p></TableCell>
             <TableCell className="tabular-nums">{item.threshold === null ? '–' : percent(item.threshold)}</TableCell>
             <TableCell className="tabular-nums">{item.real_sessions} echt · {item.sessions - item.real_sessions} sonstige</TableCell>
             <TableCell>{item.locked ? <Badge variant="secondary">Festgeschrieben</Badge> : <Badge variant="outline">Bearbeitbar</Badge>}</TableCell>
             <TableCell className="text-right"><div className="flex justify-end gap-2">
-              <Button size="sm" variant="outline" onClick={() => setDraft({ id: item.id, name: item.name, note: item.note, run_id: item.run_id, threshold: item.threshold, positions: item.positions, difficulty: item.difficulty ?? {} })}>{item.locked ? 'Ansehen' : 'Bearbeiten'}</Button>
+              <Button size="sm" variant="outline" onClick={() => setDraft({ id: item.id, name: item.name, note: item.note, run_id: item.run_id, threshold: item.threshold, positions: item.positions, difficulty: item.difficulty ?? {}, order_mode: item.order_mode ?? 'random' })}>{item.locked ? 'Ansehen' : 'Bearbeiten'}</Button>
               <Button size="sm" variant="outline" onClick={() => copy(item)}><Copy data-icon="inline-start" />Kopieren</Button>
               <Button size="sm" variant="ghost" disabled={item.sessions > 0} onClick={() => setRemove(item)}>Löschen</Button>
             </div></TableCell>
@@ -212,7 +213,7 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
     setBusy(true)
     setError('')
     try {
-      const body = { name: draft.name, note: draft.note, run_id: draft.run_id, threshold: draft.threshold, positions: draft.positions, difficulty: draft.difficulty }
+      const body = { name: draft.name, note: draft.note, run_id: draft.run_id, threshold: draft.threshold, positions: draft.positions, difficulty: draft.difficulty, order_mode: draft.order_mode }
       if (draft.id) await api(`case-sets/${draft.id}`, 'PUT', body)
       else await api('case-sets', 'POST', body)
       onClose()
@@ -238,6 +239,8 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
             <div className="flex items-center gap-3"><Switch checked={draft.threshold !== null} disabled={locked} onCheckedChange={value => setDraft({ ...draft, threshold: value ? 0.8 : null })} aria-label="Schwelle verwenden" />
               <Input id="set-threshold" type="range" min="0" max="100" step="1" disabled={locked || draft.threshold === null} value={Math.round((draft.threshold ?? 0.8) * 100)} onChange={e => setDraft({ ...draft, threshold: Number(e.target.value) / 100 })} /></div>
             <FieldDescription>Bestimmt Filter, Vergleichswert und Vorschlag. Fälle darüber bleiben wählbar.</FieldDescription></Field>
+          <Field><FieldLabel>Reihenfolge der Fälle</FieldLabel><Select value={draft.order_mode} disabled={locked} onValueChange={value => setDraft({ ...draft, order_mode: value as OrderMode })}><SelectTrigger aria-label="Reihenfolge der Fälle"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="random">Zufällig je Testlauf</SelectItem><SelectItem value="balanced">Ausbalanciertes Rotierschema (Williams-Design)</SelectItem></SelectGroup></SelectContent></Select>
+            <FieldDescription>{draft.order_mode === 'balanced' ? `Jeder Fall steht in jeder Position gleich oft und folgt jedem anderen Fall gleich oft. P01 erhält Reihenfolge 1, P02 Reihenfolge 2 usw.; nach ${williams(draft.positions.length || 1).length} Teilnehmenden beginnt das Schema von vorn.` : 'Jeder Testlauf erhält eine eigene zufällige Reihenfolge.'}</FieldDescription></Field>
           <Field><FieldLabel htmlFor="set-note">Notiz</FieldLabel><Textarea id="set-note" value={draft.note} maxLength={2000} disabled={locked} onChange={e => setDraft({ ...draft, note: e.target.value })} placeholder="Warum diese Fälle?" /></Field>
         </FieldGroup></CardContent></Card>
         <Card className="shadow-none">
@@ -299,6 +302,10 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
             </AlertDescription></Alert>}
           </CardContent>
         </Card>
+        {draft.order_mode === 'balanced' && chosen.length > 1 && <Card className="shadow-none">
+          <CardHeader><CardTitle>Reihenfolgen</CardTitle><CardDescription>Fallnummern in der Reihenfolge, in der die Teilnehmenden sie sehen.</CardDescription></CardHeader>
+          <CardContent><Table><TableBody>{williams(draft.positions.length).map((row, index) => <TableRow key={index}><TableCell className="w-14 text-muted-foreground">P{String(index + 1).padStart(2, '0')}</TableCell><TableCell className="font-mono text-xs">{row.map(i => draft.positions[i]).join(' · ')}</TableCell></TableRow>)}</TableBody></Table></CardContent>
+        </Card>}
         {!locked && <Card className="shadow-none">
           <CardHeader><CardTitle>Vorschlag erzeugen</CardTitle><CardDescription>Fälle unter der Schwelle, richtig/falsch im Verhältnis des Laufs, über die Konfidenz verteilt und möglichst viele Abschnitte. Ersetzt die aktuelle Auswahl; danach frei anpassbar.</CardDescription></CardHeader>
           <CardContent className="flex flex-wrap items-end gap-3">
@@ -496,7 +503,7 @@ function RunDetail({ id }: { id: string }) {
   const back = <Button variant="outline" onClick={() => { window.location.hash = 'study-runs' }}><ArrowLeft data-icon="inline-start" />Alle Testläufe</Button>
   if (!data) return <Page title="Testlauf" description="" actions={back}><ErrorBox error={error} /></Page>
   const { session, entries, questionnaire } = data
-  return <Page title={`Testlauf ${session.participant_code}${session.pilot ? ' (Probelauf)' : ''}`} description={`${session.case_set_name} · ${STATUS[session.status]} · Sprache ${session.language.toUpperCase()}`} actions={back}>
+  return <Page title={`Testlauf ${session.participant_code}${session.pilot ? ' (Probelauf)' : ''}`} description={`${session.case_set_name} · ${STATUS[session.status]} · Sprache ${session.language.toUpperCase()} · ${session.order_index !== null ? `Reihenfolge Nr. ${session.order_index + 1} (ausbalanciert)` : 'zufällige Reihenfolge'}`} actions={back}>
     <ErrorBox error={error} />
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       <Tile label="Genauigkeit" value={session.cases_finished_at ? percent(session.accuracy) : '–'} hint={`${session.correct} von ${session.scored} mit Referenz`} />

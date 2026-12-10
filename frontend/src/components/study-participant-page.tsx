@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Layers2, LoaderCircle, MessageSquare } from 'lucide-react'
+import { ArrowRight, Bot, Check, ChevronLeft, ChevronRight, Layers2, LoaderCircle, SendHorizontal } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Markdown } from '@/components/markdown'
 import { Progress } from '@/components/ui/progress'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table'
@@ -178,7 +179,8 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
 
   const finalCode = mode === 'confirm' ? data?.ai.code ?? '' : mode === 'correct' ? code : ''
   const saved = data?.entry
-  const dirty = !!data && (finalCode !== (saved?.final_code ?? '') || certainty !== saved?.certainty || rationale.trim() !== (saved?.rationale ?? '')) && !!(mode || certainty || rationale.trim())
+  const savedMode = saved?.final_code ? (saved.final_code === data?.ai.code ? 'confirm' : 'correct') : ''
+  const dirty = !!data && (mode !== savedMode || finalCode !== (saved?.final_code ?? '') || certainty !== saved?.certainty || rationale.trim() !== (saved?.rationale ?? ''))
   const complete = !!finalCode && !!certainty && !!rationale.trim()
   const open = me.cases.filter(item => !item.decided).length
 
@@ -248,7 +250,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
           <CardHeader><CardTitle>{t.sources}</CardTitle></CardHeader>
           <CardContent>
             <Tabs defaultValue="texts" key={rank}>
-              <TabsList className="w-full"><TabsTrigger value="texts">{t.texts}</TabsTrigger><TabsTrigger value="images">{t.images}</TabsTrigger><TabsTrigger value="tags">{t.tags}</TabsTrigger><TabsTrigger value="clues">{t.clues}</TabsTrigger></TabsList>
+              <TabsList className="w-full"><TabsTrigger value="texts">{t.texts}</TabsTrigger><TabsTrigger value="images">{t.images}</TabsTrigger><TabsTrigger value="tags">{t.tags}</TabsTrigger>{Object.keys(data.clues).length > 0 && <TabsTrigger value="clues">{t.clues}</TabsTrigger>}</TabsList>
               <TabsContent value="texts" className="max-h-[65vh] overflow-y-auto pr-2">
                 {Object.entries(data.texts).map(([source, text]) => <section key={source} className="border-b py-5 last:border-0"><h3 className="font-medium">{source}</h3><p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-muted-foreground">{text}</p></section>)}
                 {!Object.keys(data.texts).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
@@ -262,8 +264,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
                 {Object.keys(data.tags).length ? <Table><TableBody>{Object.entries(data.tags).map(([key, value]) => <TableRow key={key}><TableCell>{key}</TableCell><TableCell className="whitespace-normal">{String(value)}</TableCell></TableRow>)}</TableBody></Table> : <p className="py-4 text-sm text-muted-foreground">{t.noTags}</p>}
               </TabsContent>
               <TabsContent value="clues" className="max-h-[65vh] overflow-y-auto pr-2">
-                {Object.entries(data.clues).map(([source, text]) => <section className="mt-4" key={source}><h3 className="font-medium">{source}</h3><p className="whitespace-pre-wrap text-sm">{text}</p></section>)}
-                {!Object.keys(data.clues).length && <p className="py-4 text-sm text-muted-foreground">{t.noClues}</p>}
+                {Object.entries(data.clues).map(([source, text]) => <section className="mt-4" key={source}><h3 className="font-medium">{source}</h3><Markdown className="text-sm" text={text} /></section>)}
               </TabsContent>
             </Tabs>
           </CardContent>
@@ -281,9 +282,9 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               </div>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">{data.ai.explanation || t.noExplanation}</p>
-              {data.ai.evidence.map((text, index) => <p className="text-sm text-muted-foreground" key={index}>{text}</p>)}
-              {data.ai.uncertainty && <p className="text-sm">{t.uncertainty}: {data.ai.uncertainty}</p>}
+              <Markdown className="text-sm leading-relaxed" text={data.ai.explanation || t.noExplanation} />
+              {data.ai.evidence.map((text, index) => <Markdown className="text-sm text-muted-foreground" key={index} text={text} />)}
+              {data.ai.uncertainty && <Markdown className="text-sm" text={`**${t.uncertainty}:** ${data.ai.uncertainty}`} />}
             </CardContent>
           </Card>
           <Card className="border-primary/25 shadow-none">
@@ -299,13 +300,25 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               <Button disabled={busy || !complete || !dirty} onClick={save}>{t.save}</Button>
             </FieldGroup></CardContent>
           </Card>
-          <Card className="shadow-none">
-            <CardHeader><CardTitle className="flex items-center gap-2"><MessageSquare className="size-4" />{t.questions}</CardTitle><CardDescription>{t.questionsHint}</CardDescription></CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              {data.entry.messages.map((item, index) => <div key={index} className="flex flex-col gap-2 border-b pb-3"><p className="text-sm font-medium">{item.question}</p><p className="whitespace-pre-wrap text-sm">{item.answer}</p></div>)}
-              <Field><FieldLabel htmlFor="study-question">{t.question}</FieldLabel><Textarea id="study-question" className="min-h-16" value={question} maxLength={2000} onChange={e => setQuestion(e.target.value)} /></Field>
-              <Button variant="outline" disabled={asking || !question.trim()} onClick={ask}>{asking ? t.asking : t.ask}</Button>
-            </CardContent>
+          <Card className="gap-0 overflow-hidden border-violet-200 py-0 shadow-none dark:border-violet-900">
+            <div className="flex items-center gap-3 border-b border-violet-200 bg-violet-50 px-5 py-3 dark:border-violet-900 dark:bg-violet-950/40">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-4" /></span>
+              <div><h2 className="text-sm font-semibold">{t.questions}</h2><p className="text-xs text-muted-foreground">{t.questionsHint}</p></div>
+            </div>
+            <div className="flex max-h-[28rem] min-h-28 flex-col gap-3 overflow-y-auto bg-violet-50/30 px-4 py-4 dark:bg-transparent" aria-live="polite">
+              {!data.entry.messages.length && !asking && <p className="m-auto max-w-xs text-center text-xs text-muted-foreground">{t.chatEmpty}</p>}
+              {data.entry.messages.map((item, index) => <div key={index} className="flex flex-col gap-3">
+                <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">{item.question}</div>
+                <div className="flex max-w-[92%] gap-2"><span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-3.5" /></span>
+                  <div className="rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2"><Markdown className="text-sm" text={item.answer} /></div></div>
+              </div>)}
+              {asking && <div className="flex gap-2"><span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-3.5" /></span><div className="flex items-center gap-2 rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />{t.asking}</div></div>}
+            </div>
+            <form className="flex items-end gap-2 border-t bg-background p-3" onSubmit={event => { event.preventDefault(); void ask() }}>
+              <Textarea id="study-question" aria-label={t.question} rows={1} className="max-h-32 min-h-10 resize-none" placeholder={t.chatPlaceholder} value={question} maxLength={2000} onChange={e => setQuestion(e.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (!asking && question.trim()) void ask() } }} />
+              <Button type="submit" size="icon" className="shrink-0 bg-violet-600 text-white hover:bg-violet-700" disabled={asking || !question.trim()} aria-label={t.ask}><SendHorizontal aria-hidden="true" /></Button>
+            </form>
           </Card>
         </div>
       </div>}

@@ -55,11 +55,12 @@ def ensure_schema(connection):
     global _schema_ready
     if _schema_ready:
         return
-    state = connection.execute(
-        "SELECT to_regclass('study_access_tokens') IS NOT NULL AND to_regclass('study_invites') IS NOT NULL AND EXISTS ("
-        "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'study_sessions' "
-        "AND column_name = 'invite_id') AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
-        "AND table_name = 'study_case_sets' AND column_name = 'difficulty') AS ready").fetchone()
+    # Columns added after the first release; when any is missing the idempotent DDL runs once.
+    required = [('study_sessions', 'invite_id'), ('study_case_sets', 'difficulty'), ('study_case_sets', 'order_mode'), ('study_sessions', 'order_index')]
+    present = {(row['table_name'], row['column_name']) for row in connection.execute(
+        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name LIKE 'study_%%'").fetchall()}
+    tables = connection.execute("SELECT to_regclass('study_access_tokens') IS NOT NULL AND to_regclass('study_invites') IS NOT NULL AS ok").fetchone()['ok']
+    state = {'ready': tables and all(column in present for column in required)}
     if not state['ready']:
         ddl = Path(__file__).with_name('schema.sql').read_text(encoding='utf-8').split(SCHEMA_MARKER, 1)[1].split('\n', 1)[1]
         connection.execute('SELECT pg_advisory_xact_lock(7342001)')
@@ -406,6 +407,32 @@ def candidates(run_id: uuid.UUID, connection: StudyDB):
 
 
 Difficulty = dict[str, Literal['easy', 'hard']]
+OrderMode = Literal['random', 'balanced']
+
+
+def williams(n):
+    """Balanced Latin square (Williams design) for n cases, as lists of indices.
+
+    Every case appears once at every position, and every case directly follows every other case equally often.
+    n even: n sequences; n odd: 2n sequences (each row plus its reverse).
+    """
+    first, low, high = [0], 1, n - 1
+    while len(first) < n:
+        first.append(low)
+        low += 1
+        if len(first) < n:
+            first.append(high)
+            high -= 1
+    rows = [[(value + shift) % n for value in first] for shift in range(n)]
+    return rows if n % 2 == 0 else rows + [list(reversed(row)) for row in rows]
+
+
+def balanced_order(positions, participant_code, fallback_index):
+    """Sequence for a participant: P01 gets sequence 1, P02 sequence 2 …, starting again after the last sequence."""
+    sequences = williams(len(positions))
+    match = re.search(r'(\d+)', participant_code)
+    index = ((int(match.group(1)) - 1) if match and int(match.group(1)) > 0 else fallback_index) % len(sequences)
+    return [positions[i] for i in sequences[index]], index
 
 
 class CaseSet(BaseModel):
@@ -417,6 +444,7 @@ class CaseSet(BaseModel):
     note: str = Field(default='', max_length=2000)
     # Difficulty per case (position as key): second factor of the 2x2 design next to LLM correct/wrong.
     difficulty: Difficulty = Field(default_factory=dict)
+    order_mode: OrderMode = 'random'
 
 
 class CaseDifficulty(BaseModel):
@@ -463,9 +491,9 @@ def create_case_set(data: CaseSet, connection: StudyDB, user=Depends(admin_user)
     if not connection.execute('SELECT 1 FROM classification_runs WHERE id=%s', (data.run_id,)).fetchone():
         raise HTTPException(404, 'Lauf nicht gefunden.')
     validate_positions(connection, data.run_id, data.positions)
-    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,order_mode,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                               (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
-                               clean_difficulty(data.positions, data.difficulty), user['id'])).fetchone()
+                               clean_difficulty(data.positions, data.difficulty), data.order_mode, user['id'])).fetchone()
 
 
 @app.put('/api/study/admin/case-sets/{case_set_id}', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -478,9 +506,9 @@ def update_case_set(case_set_id: int, data: CaseSet, connection: StudyDB):
     if data.run_id != current['run_id'] and connection.execute('SELECT 1 FROM study_sessions WHERE case_set_id=%s', (case_set_id,)).fetchone():
         raise HTTPException(409, 'Der Lauf kann nach den ersten Probeläufen nicht mehr gewechselt werden. Bitte ein neues Fallset anlegen.')
     validate_positions(connection, data.run_id, data.positions)
-    return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, difficulty=%s, updated_at=now() WHERE id=%s RETURNING *',
+    return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, difficulty=%s, order_mode=%s, updated_at=now() WHERE id=%s RETURNING *',
                               (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
-                               clean_difficulty(data.positions, data.difficulty), case_set_id)).fetchone()
+                               clean_difficulty(data.positions, data.difficulty), data.order_mode, case_set_id)).fetchone()
 
 
 @app.put('/api/study/admin/case-sets/{case_set_id}/difficulty', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -499,9 +527,9 @@ def copy_case_set(case_set_id: int, connection: StudyDB, user=Depends(admin_user
     if not current:
         raise HTTPException(404, 'Fallset nicht gefunden.')
     name = (current['name'][:142] + ' (Kopie)')
-    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,order_mode,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                               (name, current['run_id'], current['positions'], current['threshold'], current['note'], Jsonb(current['difficulty']),
-                               user['id'])).fetchone()
+                               current['order_mode'], user['id'])).fetchone()
 
 
 @app.delete('/api/study/admin/case-sets/{case_set_id}', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -544,14 +572,19 @@ def add_session(connection, case_set_id, participant_code, language, pilot, crea
             "SELECT 1 FROM study_sessions WHERE case_set_id=%s AND lower(participant_code)=lower(%s) AND NOT pilot AND status <> 'aborted'",
             (case_set_id, participant_code)).fetchone():
         raise HTTPException(409, 'Dieser Teilnehmercode ist für das Fallset bereits vergeben.')
-    order = list(case_set['positions'])
-    secrets.SystemRandom().shuffle(order)
+    order_index = None
+    if case_set['order_mode'] == 'balanced':
+        existing = connection.execute('SELECT count(*) AS n FROM study_sessions WHERE case_set_id=%s AND pilot=%s', (case_set_id, pilot)).fetchone()['n']
+        order, order_index = balanced_order(list(case_set['positions']), participant_code, existing)
+    else:
+        order = list(case_set['positions'])
+        secrets.SystemRandom().shuffle(order)
     session_id = uuid.uuid4()
     # Test runs started from a shared code get an unusable random hash; they are reached via their cookie only.
-    connection.execute('INSERT INTO study_sessions(id,case_set_id,run_id,participant_code,access_hash,language,pilot,case_order,created_by,invite_id) '
-                       'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+    connection.execute('INSERT INTO study_sessions(id,case_set_id,run_id,participant_code,access_hash,language,pilot,case_order,order_index,created_by,invite_id) '
+                       'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                        (session_id, case_set['id'], case_set['run_id'], participant_code, 'unused:' + secrets.token_hex(24), language, pilot,
-                        order, created_by, invite_id))
+                        order, order_index, created_by, invite_id))
     with connection.cursor() as cursor:
         cursor.executemany('INSERT INTO study_entries(session_id,position,rank) VALUES (%s,%s,%s)',
                            [(session_id, position, rank) for rank, position in enumerate(order, start=1)])
@@ -671,7 +704,7 @@ def session_rows(connection, where='TRUE', params=()):
     sessions = connection.execute(
         'SELECT s.id, s.case_set_id, c.name AS case_set_name, s.participant_code, s.language, s.pilot, s.status, s.created_at, s.started_at, '
         's.cases_finished_at, s.finished_at, EXTRACT(EPOCH FROM (s.cases_finished_at - s.started_at)) AS case_seconds, '
-        'q.raw_tlx, q.usability, u.username AS created_by_name, s.access_code, s.invite_id '
+        'q.raw_tlx, q.usability, u.username AS created_by_name, s.access_code, s.invite_id, s.order_index, c.order_mode '
         'FROM study_sessions s JOIN study_case_sets c ON c.id=s.case_set_id JOIN app_users u ON u.id=s.created_by '
         f'LEFT JOIN study_questionnaires q ON q.session_id=s.id WHERE {where} ORDER BY s.created_at DESC', params).fetchall()
     entries = entry_rows(connection, f's.id = ANY(%s)', ([s['id'] for s in sessions],)) if sessions else []

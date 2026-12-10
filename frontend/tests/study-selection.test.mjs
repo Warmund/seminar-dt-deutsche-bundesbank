@@ -52,3 +52,16 @@ test('summary compares the selection with the run below the threshold', () => {
   assert.equal(summary.bins.reduce((sum, bin) => sum + bin.n, 0), 3)
   assert.deepEqual(summary.sections, ['A', 'B', 'F'])
 })
+
+test('williams design matches the backend and is balanced', () => {
+  assert.deepEqual(selection.williams(8)[0], [0, 1, 7, 2, 6, 3, 5, 4])
+  assert.deepEqual(selection.williams(8)[1], [1, 2, 0, 3, 7, 4, 6, 5])
+  for (const n of [4, 5, 8]) {
+    const rows = selection.williams(n)
+    assert.equal(rows.length, n % 2 ? 2 * n : n)
+    const follows = new Map()
+    for (const row of rows) for (let i = 1; i < row.length; i++) follows.set(`${row[i - 1]}>${row[i]}`, (follows.get(`${row[i - 1]}>${row[i]}`) ?? 0) + 1)
+    assert.equal(follows.size, n * (n - 1))
+    assert.equal(new Set(follows.values()).size, 1)
+  }
+})

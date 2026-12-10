@@ -106,3 +106,17 @@ export function suggest(all: Candidate[], count: number, threshold: number | nul
     .sort((a, b) => (a.confidence ?? 0) - (b.confidence ?? 0))
     .map(item => item.position)
 }
+
+// Balanced Latin square (Williams design), identical to backend/study_api.williams: every case appears once in
+// every position and directly follows every other case equally often. n odd: 2n sequences.
+export function williams(n: number): number[][] {
+  const first = [0]
+  let low = 1
+  let high = n - 1
+  while (first.length < n) {
+    first.push(low++)
+    if (first.length < n) first.push(high--)
+  }
+  const rows = Array.from({ length: n }, (_, shift) => first.map(value => (value + shift) % n))
+  return n % 2 === 0 ? rows : [...rows, ...rows.map(row => [...row].reverse())]
+}

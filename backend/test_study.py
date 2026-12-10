@@ -231,6 +231,22 @@ def test_full_study_flow(study):
     assert sorted(item['participant_code'] for item in remaining) == ['P01', 'P02', 'P03'] and all(item['invite_id'] is None for item in remaining)
     assert first.get('/api/study/me').json()['status'] == 'running'
 
+    # Balanced rotation: P01 gets sequence 1, P02 sequence 2 … of a Williams design over the case set positions.
+    import study_api
+    rotation = admin.post('/api/study/admin/case-sets', json={**body, 'name': 'Rotation', 'positions': [0, 1, 2, 3], 'order_mode': 'balanced'}).json()
+    assert rotation['order_mode'] == 'balanced'
+    shared_rotation = admin.post('/api/study/admin/invites', json={'case_set_id': rotation['id']}).json()['access_code']
+    orders = []
+    for _ in range(5):
+        client = TestClient(main.app, headers=ORIGIN)
+        client.post('/api/study/access', json={'code': shared_rotation})
+        client.post('/api/study/me/start')
+        orders.append([client.get(f'/api/study/me/cases/{rank}').json()['name'] for rank in range(1, 5)])
+    expected = [[f'Firma {[0, 1, 2, 3][i]}' for i in row] for row in study_api.williams(4)]
+    assert orders[:4] == expected and orders[4] == expected[0]
+    listed = [item for item in admin.get('/api/study/admin/sessions').json()['items'] if item['case_set_id'] == rotation['id']]
+    assert sorted(item['order_index'] for item in listed) == [0, 0, 1, 2, 3] and all(item['order_mode'] == 'balanced' for item in listed)
+
 
 def test_study_tables_are_created_on_first_use():
     url = os.environ.get('TEST_DATABASE_URL')
@@ -269,7 +285,8 @@ def test_existing_study_tables_are_upgraded():
             c.execute(Path(study_api.__file__).with_name('schema.sql').read_text())
             # State of the first release: no shared codes and no stored access codes.
             c.execute('ALTER TABLE study_sessions DROP COLUMN invite_id, DROP COLUMN access_code')
-            c.execute('ALTER TABLE study_case_sets DROP COLUMN difficulty')
+            c.execute('ALTER TABLE study_case_sets DROP COLUMN difficulty, DROP COLUMN order_mode')
+            c.execute('ALTER TABLE study_sessions DROP COLUMN order_index')
             c.execute('DROP TABLE study_invites')
             study_api._schema_ready = False
             study_api.ensure_schema(c)
@@ -280,3 +297,18 @@ def test_existing_study_tables_are_upgraded():
     finally:
         with psycopg.connect(url, autocommit=True) as c:
             c.execute(f'DROP SCHEMA {schema} CASCADE')
+
+
+def test_williams_design_is_balanced():
+    import study_api
+    for n in (4, 5, 8):
+        rows = study_api.williams(n)
+        repeats = len(rows) // n
+        assert all(sorted(column) == sorted(list(range(n)) * repeats) for column in zip(*rows))
+        follows = {}
+        for row in rows:
+            for a, b in zip(row, row[1:]):
+                follows[(a, b)] = follows.get((a, b), 0) + 1
+        assert len(follows) == n * (n - 1) and len(set(follows.values())) == 1
+    assert study_api.balanced_order(list('ABCD'), 'P02', 0) == (['B', 'C', 'A', 'D'], 1)
+    assert study_api.balanced_order(list('ABCD'), 'TEST', 6)[1] == 2
