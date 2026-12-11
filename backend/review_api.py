@@ -135,7 +135,7 @@ def participant_rows(connection,run_id,user_id):
     return connection.execute('SELECT i.position,i.name,i.state,i.reference,i.result,e.status,e.final_code,e.initial_code,e.certainty,e.comment,e.started_at,e.updated_at FROM classification_run_items i LEFT JOIN review_entries e ON e.run_id=i.run_id AND e.position=i.position AND e.user_id=%s WHERE i.run_id=%s ORDER BY i.position',(user_id,run_id)).fetchall()
 
 @app.get('/api/review-progress')
-def review_progress(connection:Connection,user=Depends(current_user)):
+def review_progress(connection:Connection,user=Depends(current_user),include_new:bool=False):
     from review_evaluation import progress
     sessions=connection.execute('SELECT s.*,r.name,r.model FROM review_sessions s JOIN classification_runs r ON r.id=s.run_id ORDER BY s.created_at DESC').fetchall()
     participants=connection.execute('SELECT e.run_id,e.user_id,u.username,min(e.started_at) AS started_at,max(e.updated_at) AS updated_at FROM review_entries e JOIN app_users u ON u.id=e.user_id WHERE (%s OR e.user_id=%s) GROUP BY e.run_id,e.user_id,u.username',(user['is_admin'],user['id'])).fetchall()
@@ -144,8 +144,14 @@ def review_progress(connection:Connection,user=Depends(current_user)):
     rows=connection.execute('SELECT run_id,position,state,result FROM classification_run_items WHERE run_id IN (SELECT run_id FROM review_sessions)').fetchall()
     by_run={}
     for row in rows:by_run.setdefault(row['run_id'],[]).append(row)
+    started_runs={row['run_id'] for row in participants if row['user_id']==user['id']}
     result=[]
     for session in sessions:
+        if include_new and session['run_id'] not in started_runs:
+            stats=progress(by_run.get(session['run_id'],[]),lambda item:required(item,session))
+            result.append({**stats,'run_id':session['run_id'],'user_id':user['id'],'username':user['username'],
+                           'name':session['name'],'model':session['model'],'variant':session['variant'],
+                           'started_at':None,'updated_at':None,'completed':False})
         for participant in participants:
             if participant['run_id']!=session['run_id']:continue
             items=[{**row,'status':saved.get((row['run_id'],row['position'],participant['user_id']))} for row in by_run.get(session['run_id'],[])]

@@ -18,7 +18,7 @@ def test_blind_review_and_persistence(monkeypatch):
     import classification_api
     from types import SimpleNamespace
     monkeypatch.setattr(classification_api,'model_call',lambda *a,**k:(SimpleNamespace(model='test-model'),'Gespeicherte Quellen sprechen für G.'))
-    user={'id':1,'is_admin':True}
+    user={'id':1,'is_admin':True,'username':'tester'}
     run_id=uuid.uuid4()
     try:
         with psycopg.connect(url,options=f'-c search_path={schema}',row_factory=dict_row) as c:
@@ -29,6 +29,9 @@ def test_blind_review_and_persistence(monkeypatch):
             for position,reference,prediction,confidence in [(1,'C','G',0.7),(2,'H','H',0.99)]:
                 c.execute("INSERT INTO classification_run_items(run_id,position,osm_type,osm_id,name,reference,snapshot,state,result) VALUES(%s,%s,'way',%s,'Extra',%s,'{}','done',%s)",(run_id,position,position+1,reference,Jsonb({'prediction':{'category':prediction},'confidence':confidence})))
             review.configure(run_id,review.Settings(variant='B'),c,user)
+            assert review.review_progress(c,user)['items']==[]
+            [ready]=review.review_progress(c,user,include_new=True)['items']
+            assert ready['run_id']==run_id and ready['started_at'] is None and not ready['completed']
             hidden=review.review(run_id,c,user)['items'][0]
             assert hidden['result'] is None and 'reference' not in hidden
             with pytest.raises(HTTPException) as err: review.act(run_id,0,review.Action(action='save',code='G',certainty=4),c,user)
@@ -40,7 +43,8 @@ def test_blind_review_and_persistence(monkeypatch):
             assert review.review(run_id,c,user,position=0)['items'][0]['messages'][0]['answer']=='Gespeicherte Quellen sprechen für G.'
             review.act(run_id,0,review.Action(action='save',code='G',certainty=4,comment='Belege geprüft'),c,user)
             assert review.export(run_id,c,user)['entries'][0]['final_code']=='G'
-            assert not review.review_progress(c,user)['items'][0]['completed']
+            [started]=review.review_progress(c,user,include_new=True)['items']
+            assert started['started_at'] is not None and not started['completed']
             review.act(run_id,1,review.Action(action='defer'),c,user)
             assert review.review_progress(c,user)['items'][0]['open']==1
             with pytest.raises(HTTPException):review.evaluation(run_id,1,c,user)
