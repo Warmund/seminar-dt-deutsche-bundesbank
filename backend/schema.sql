@@ -175,6 +175,7 @@ ALTER TABLE study_case_sets ADD COLUMN IF NOT EXISTS difficulty jsonb NOT NULL D
 ALTER TABLE study_case_sets ADD COLUMN IF NOT EXISTS order_mode text NOT NULL DEFAULT 'random' CHECK (order_mode IN ('random', 'balanced'));
 ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS order_index integer;
 ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS access_code text;
+ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS questionnaire_draft jsonb NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS invite_id bigint REFERENCES study_invites(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS study_sessions_unique_participant ON study_sessions (case_set_id, lower(participant_code)) WHERE NOT pilot AND status <> 'aborted';
 CREATE TABLE IF NOT EXISTS study_entries (

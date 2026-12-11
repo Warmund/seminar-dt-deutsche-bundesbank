@@ -159,11 +159,28 @@ def test_full_study_flow(study):
     assert person.post('/api/study/me/cases/1/decision', json={'final_code': 'A', 'certainty': 1, 'rationale': 'x'}).status_code == 409
     assert person.get('/api/study/me').json()['status'] == 'questionnaire'
 
-    # Questionnaire: raw NASA-TLX in steps of five and one usability question.
+    # Questionnaire blocks are validated, persisted in order and restored on reload.
     tlx = {'mental': 60, 'physical': 10, 'temporal': 40, 'performance': 30, 'effort': 50, 'frustration': 20}
-    assert person.post('/api/study/me/questionnaire', json={'tlx': {**tlx, 'mental': 62}, 'usability': 4}).status_code == 422
-    assert person.post('/api/study/me/questionnaire', json={'tlx': tlx, 'usability': 4, 'comment': 'Gut'}).status_code == 200
-    assert person.post('/api/study/me/questionnaire', json={'tlx': tlx, 'usability': 4}).status_code == 409
+    collaboration = {'trust': 4, 'rely': 3, 'assess': 2, 'usability': 4}
+    helpfulness = dict.fromkeys(('texts', 'images', 'tags', 'clues', 'proposal', 'confidence', 'chat'), 4)
+    helpfulness['clues'] = 'not_used'
+    prior = {'classification': 'rarely', 'chatbots': 'weekly'}
+    open_questions = {'helped': 'Die Bildquellen halfen.', 'followed': 'Ich habe die Begründungen geprüft.'}
+
+    def save_block(block, answers):
+        return person.put('/api/study/me/questionnaire', json={'block': block, 'answers': answers})
+
+    assert save_block('collaboration', collaboration).status_code == 409
+    assert save_block('tlx', {**tlx, 'mental': 62}).status_code == 422
+    assert save_block('tlx', tlx).status_code == 200
+    assert person.get('/api/study/me').json()['questionnaire_draft'] == {'tlx': tlx}
+    assert save_block('open_questions', open_questions).status_code == 409
+    assert save_block('collaboration', collaboration).status_code == 200
+    assert save_block('helpfulness', {**helpfulness, 'images': 6}).status_code == 422
+    assert save_block('helpfulness', helpfulness).status_code == 200
+    assert save_block('prior_knowledge', prior).status_code == 200
+    assert save_block('open_questions', open_questions).status_code == 200
+    assert save_block('open_questions', open_questions).status_code == 409
     assert person.get('/api/study/me').json()['status'] == 'completed'
     assert person.post('/api/study/access', json={'code': code}).status_code == 410
 
@@ -182,12 +199,19 @@ def test_full_study_flow(study):
     assert metrics['unassigned'] == 0
     detail = admin.get(f'/api/study/admin/sessions/{session_id}').json()
     assert detail['session']['accuracy'] == 0.75 and detail['questionnaire']['usability'] == 4
+    assert detail['questionnaire']['answers'] == {
+        'tlx': tlx, 'usability': 4, 'collaboration': collaboration, 'helpfulness': helpfulness,
+        'prior_knowledge': prior, 'open_questions': open_questions,
+    }
+    with study.db() as c:
+        assert c.execute('SELECT questionnaire_draft FROM study_sessions WHERE id=%s', (session_id,)).fetchone()['questionnaire_draft'] == {}
     assert next(e for e in detail['entries'] if e['position'] == 0)['changes'] == 1
     assert [e['action'] for e in detail['events']][:3] == ['created', 'access', 'start']
     entries_csv = admin.get('/api/study/admin/export', params={'kind': 'entries'})
     assert entries_csv.headers['content-type'].startswith('text/csv') and 'participant_code' in entries_csv.text and entries_csv.text.count('\n') == 5
     assert 'ai_wrong_hard' in entries_csv.text
-    assert 'tlx_mental' in admin.get('/api/study/admin/export', params={'kind': 'questionnaires'}).text
+    questionnaire_csv = admin.get('/api/study/admin/export', params={'kind': 'questionnaires'}).text
+    assert all(value in questionnaire_csv for value in ('tlx_mental', 'collaboration_trust', 'helpfulness_clues', 'not_used', 'prior_knowledge_chatbots', 'open_questions_helped', open_questions['helped']))
     assert len(admin.get('/api/study/admin/export', params={'all_sessions': True}).json()['sessions']) == 1
 
     # Aborting invalidates the participant's access; deleting removes all data of a test run.
@@ -330,7 +354,7 @@ def test_existing_study_tables_are_upgraded():
         with psycopg.connect(url, options=f'-c search_path={schema}', row_factory=dict_row) as c:
             c.execute(Path(study_api.__file__).with_name('schema.sql').read_text())
             # State of the first release: no shared codes and no stored access codes.
-            c.execute('ALTER TABLE study_sessions DROP COLUMN invite_id, DROP COLUMN access_code')
+            c.execute('ALTER TABLE study_sessions DROP COLUMN invite_id, DROP COLUMN access_code, DROP COLUMN questionnaire_draft')
             c.execute('ALTER TABLE study_case_sets DROP COLUMN difficulty, DROP COLUMN order_mode')
             c.execute('ALTER TABLE study_sessions DROP COLUMN order_index')
             c.execute('DROP TABLE study_invites')
@@ -338,7 +362,7 @@ def test_existing_study_tables_are_upgraded():
             study_api.ensure_schema(c)
             assert c.execute("SELECT to_regclass('study_invites') AS t").fetchone()['t'] is not None
             columns = {row['column_name'] for row in c.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='study_sessions'").fetchall()}
-            assert {'invite_id', 'access_code'} <= columns
+            assert {'invite_id', 'access_code', 'questionnaire_draft'} <= columns
             assert c.execute("SELECT count(*) AS n FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='study_case_sets' AND column_name='difficulty'").fetchone()['n'] == 1
     finally:
         with psycopg.connect(url, autocommit=True) as c:

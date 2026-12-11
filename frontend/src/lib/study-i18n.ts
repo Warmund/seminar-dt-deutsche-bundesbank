@@ -47,16 +47,15 @@ export const INTRO: Record<Language, { title: string; paragraphs: string[] }> = 
 export const TLX_SCALES = ['mental', 'physical', 'temporal', 'performance', 'effort', 'frustration'] as const
 export type TlxScale = typeof TLX_SCALES[number]
 
-// Raw NASA-TLX (Hart & Staveland 1988), 0-100 in steps of 5. The German wording should be checked against the
-// validated German version the team cites before the sessions.
+// Raw NASA-TLX from the study design, 0-100 in steps of 5.
 export const TLX: Record<Language, Record<TlxScale, { title: string; question: string; low: string; high: string }>> = {
   de: {
-    mental: { title: 'Geistige Anforderung', question: 'Wie viel geistige Anstrengung hat die Aufgabe erfordert?', low: 'Sehr gering', high: 'Sehr hoch' },
-    physical: { title: 'Körperliche Anforderung', question: 'Wie viel körperliche Anstrengung hat die Aufgabe erfordert?', low: 'Sehr gering', high: 'Sehr hoch' },
-    temporal: { title: 'Zeitliche Anforderung', question: 'Wie hoch war der Zeitdruck bei der Bearbeitung?', low: 'Sehr gering', high: 'Sehr hoch' },
-    performance: { title: 'Leistung', question: 'Wie erfolgreich haben Sie die Aufgabe Ihrer Meinung nach erfüllt?', low: 'Perfekt', high: 'Misserfolg' },
-    effort: { title: 'Anstrengung', question: 'Wie sehr mussten Sie sich anstrengen, um Ihr Leistungsniveau zu erreichen?', low: 'Sehr gering', high: 'Sehr hoch' },
-    frustration: { title: 'Frustration', question: 'Wie unsicher, entmutigt, gereizt, gestresst und verärgert waren Sie?', low: 'Sehr gering', high: 'Sehr hoch' },
+    mental: { title: 'Geistige Anforderung', question: 'Wie viel geistige Anstrengung war erforderlich?', low: '0 · sehr gering', high: '100 · sehr hoch' },
+    physical: { title: 'Körperliche Anforderung', question: 'Wie viel körperliche Aktivität war erforderlich?', low: '0 · sehr gering', high: '100 · sehr hoch' },
+    temporal: { title: 'Zeitliche Anforderung', question: 'Wie viel Zeitdruck haben Sie empfunden?', low: '0 · sehr gering', high: '100 · sehr hoch' },
+    performance: { title: 'Leistung', question: 'Wie erfolgreich haben Sie die Aufgabe Ihrer Meinung nach erledigt?', low: '0 · perfekt', high: '100 · Misserfolg' },
+    effort: { title: 'Anstrengung', question: 'Wie sehr mussten Sie sich anstrengen, um dieses Ergebnis zu erreichen?', low: '0 · sehr gering', high: '100 · sehr hoch' },
+    frustration: { title: 'Frustration', question: 'Wie unsicher, entmutigt, gereizt oder verärgert waren Sie?', low: '0 · sehr gering', high: '100 · sehr hoch' },
   },
   en: {
     mental: { title: 'Mental demand', question: 'How mentally demanding was the task?', low: 'Very low', high: 'Very high' },
@@ -129,11 +128,6 @@ const de = {
   stay: 'Beim Fall bleiben',
   questionnaireTitle: 'Fragebogen',
   questionnaireText: 'Bitte beziehen Sie Ihre Antworten auf die gerade bearbeiteten Fälle.',
-  usabilityTitle: 'Nutzung',
-  usabilityQuestion: 'Würden Sie das Werkzeug für die Prüfung von Wirtschaftszweigen nutzen wollen?',
-  usabilityLow: '1 · auf keinen Fall',
-  usabilityHigh: '5 · auf jeden Fall',
-  comment: 'Anmerkungen (optional)',
   submit: 'Fragebogen absenden',
   answerAll: 'Bitte beantworten Sie alle Fragen.',
   doneTitle: 'Vielen Dank!',
@@ -212,11 +206,6 @@ const en: typeof de = {
   stay: 'Stay on this case',
   questionnaireTitle: 'Questionnaire',
   questionnaireText: 'Please answer with regard to the cases you have just reviewed.',
-  usabilityTitle: 'Use',
-  usabilityQuestion: 'Would you want to use this tool for reviewing industry classifications?',
-  usabilityLow: '1 · definitely not',
-  usabilityHigh: '5 · definitely',
-  comment: 'Comments (optional)',
   submit: 'Submit questionnaire',
   answerAll: 'Please answer all questions.',
   doneTitle: 'Thank you!',
