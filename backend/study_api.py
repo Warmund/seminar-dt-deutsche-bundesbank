@@ -216,12 +216,17 @@ def me(connection: StudyDB, session=Depends(participant)):
     return state
 
 
+class StudyStart(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    consent: Literal[True]
+
+
 @app.post('/api/study/me/start', dependencies=[Depends(origin_check)])
-def start(connection: StudyDB, session=Depends(participant)):
+def start(data: StudyStart, connection: StudyDB, session=Depends(participant)):
     row = locked_session(connection, session, allowed=('created', 'running'))
     if row['status'] == 'created':
         connection.execute("UPDATE study_sessions SET status='running', started_at=now() WHERE id=%s", (row['id'],))
-        log_event(connection, row['id'], 'start')
+        log_event(connection, row['id'], 'start', data={'consent': data.consent, 'consent_version': '2026-12-09'})
     return {'ok': True}
 
 
