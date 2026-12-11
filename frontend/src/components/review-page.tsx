@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, FolderOpen, MessageSquare, CheckCheck } from 'lucide-react'
 import { Progress } from '@/components/ui/progress'
+import { ImageLoadingBar } from '@/components/image-loading-bar'
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { belowThreshold, type Candidate } from '@/lib/study-selection'
 
@@ -37,10 +38,7 @@ function ReviewImage({src,label}:{src:string;label:string}){
  },[])
 
  return <Dialog onOpenChange={open=>{if(open)setZoom(100)}}>
-  {status==='loading'&&<div role="status" className="mt-2 overflow-hidden rounded-md bg-muted">
-   <span className="sr-only">{label} wird geladen</span>
-   <div aria-hidden="true" className="h-2 w-full bg-primary/60 motion-safe:animate-pulse" />
-  </div>}
+  {status==='loading'&&<ImageLoadingBar label={`${label} wird geladen`} />}
   {status==='error'&&<p role="status" className="mt-2 text-sm text-muted-foreground">Bild konnte nicht geladen werden.</p>}
   <DialogTrigger asChild>
    <button type="button" className={status==='ready'?'mt-2 block w-full cursor-zoom-in rounded-lg':'hidden'} disabled={status!=='ready'} aria-label={`${label} vergrößern`}>
