@@ -48,6 +48,17 @@ def configure(run_id: uuid.UUID, data: Settings, connection: Connection, user=De
     connection.execute('INSERT INTO review_sessions(run_id,variant,threshold,thresholds) VALUES (%s,%s,%s,%s) ON CONFLICT(run_id) DO UPDATE SET variant=excluded.variant,threshold=excluded.threshold,thresholds=excluded.thresholds',(run_id,data.variant,data.threshold,Jsonb(data.thresholds)))
     return {'ok':True}
 
+@app.delete('/api/review/{run_id}', dependencies=[Depends(origin_check)])
+def delete_review(run_id: uuid.UUID, connection: Connection, user=Depends(current_user)):
+    if not user['is_admin']:
+        raise HTTPException(403, 'Administratorzugriff erforderlich.')
+    connection.execute('SELECT id FROM classification_runs WHERE id=%s FOR UPDATE', (run_id,))
+    removed = connection.execute('DELETE FROM review_sessions WHERE run_id=%s RETURNING run_id', (run_id,)).fetchone()
+    if not removed:
+        raise HTTPException(404, 'Prüfung nicht gefunden.')
+    return {'ok': True}
+
+
 def required(item, settings):
     result=item['result'] or {}
     code=result.get('prediction',{}).get('category')

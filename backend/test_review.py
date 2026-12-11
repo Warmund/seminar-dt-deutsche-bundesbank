@@ -10,6 +10,12 @@ from fastapi import HTTPException
 import main
 import review_api as review
 
+def test_delete_review_rejects_non_admin_before_accessing_database():
+    with pytest.raises(HTTPException) as error:
+        review.delete_review(uuid.uuid4(), None, {'is_admin':False})
+    assert error.value.status_code==403
+
+
 @pytest.mark.skipif(not os.environ.get('TEST_DATABASE_URL'),reason='TEST_DATABASE_URL fehlt')
 def test_blind_review_and_persistence(monkeypatch):
     url=os.environ['TEST_DATABASE_URL'].replace('-pooler.','.')
@@ -58,6 +64,10 @@ def test_blind_review_and_persistence(monkeypatch):
             with pytest.raises(HTTPException):review.evaluation(run_id,1,c,{'id':999,'is_admin':False})
 
             assert review.review(run_id,c,{'id':999,'is_admin':False})['items'][0]['result'] is None
+            assert review.delete_review(run_id,c,user)=={'ok':True}
+            assert review.available(c,user)['items']==[]
+            assert review.review(run_id,c,user)['settings'] is None
+            assert c.execute('SELECT 1 FROM classification_run_items WHERE run_id=%s LIMIT 1',(run_id,)).fetchone()
             with pytest.raises(HTTPException): review.review(uuid.uuid4(),c,{'id':999,'is_admin':False})
     finally:
         with psycopg.connect(url,autocommit=True) as c: c.execute(f'DROP SCHEMA {schema} CASCADE')
