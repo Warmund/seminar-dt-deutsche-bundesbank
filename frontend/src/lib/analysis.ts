@@ -90,27 +90,3 @@ export function kickoffStats(items: Item[]) {
   })
   return { references, byClass, groups, byThreshold }
 }
-
-export function comparisonStats(runs: { model: string; setup: string; items: Item[] }[]) {
-  const models = [...new Set(runs.map(run => run.model))]
-  const rows = [...new Set(runs.map(run => run.setup))].map(setup => {
-    const row: Record<string, string | number | null> = { setup }
-    models.forEach((model, index) => {
-      const accuracies = runs.filter(run => run.setup === setup && run.model === model).map(run => stats(run.items).accuracy).filter((value): value is number => value !== null).map(value => value * 100)
-      const mean = accuracies.length ? accuracies.reduce((sum, value) => sum + value, 0) / accuracies.length : null
-      row[`series_${index}`] = mean
-      row[`spread_${index}`] = mean !== null && accuracies.length > 1 ? Math.sqrt(accuracies.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (accuracies.length - 1)) : null
-      row[`count_${index}`] = accuracies.length
-    })
-    return row
-  })
-  return { models, rows }
-}
-
-export type PlotDataset = { id: string; label: string; model: string; setup: string; items: Item[] }
-
-export function plotDataset(body: { id: string; name: string; model: string; method?: string; prompt_config?: string; selection?: { dataset_name?: string }; sources?: Record<string, boolean> }, items: Item[]): PlotDataset {
-  const sources = body.sources ? Object.entries(body.sources).filter(([, enabled]) => enabled).map(([key]) => ({ text: 'Text', osm: 'OSM', satellite: 'Satellit' }[key] ?? key)).join(' + ') || 'Nur Name' : 'Quellen unbekannt'
-  const setup = [body.selection?.dataset_name ?? 'MONETA-1000', sources, body.method === 'multi_turn' ? 'Multi-Turn' : body.method === 'zero_shot' ? 'Zero-Shot' : body.method, body.prompt_config].filter(Boolean).join(' · ')
-  return { id: body.id, label: body.name, model: body.model, setup, items }
-}
