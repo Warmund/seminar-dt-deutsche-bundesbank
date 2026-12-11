@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { ImageLoadingBar } from '@/components/image-loading-bar'
+import { ZoomableImage } from '@/components/zoomable-image'
 import { StudySourceText } from '@/components/study-source-text'
 import { Markdown } from '@/components/markdown'
 import { Progress } from '@/components/ui/progress'
@@ -163,19 +163,6 @@ function ScaleButtons({ value, onChange, values, label, low, high, compact = fal
   </div>
 }
 
-function StudyImage({ src, label, language }: { src: string; label: string; language: Language }) {
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const t = TEXT[language]
-
-  return <>
-    {status === 'loading' && <ImageLoadingBar label={`${label} · ${t.loading}`} />}
-    {status === 'error' && <p role="status" className="mt-2 text-sm text-muted-foreground">{t.imageLoadError}</p>}
-    <a className={status === 'ready' ? 'block' : 'hidden'} href={src} target="_blank" rel="noreferrer">
-      <img className="mt-2 w-full rounded-lg" src={src} alt={label} onLoad={() => setStatus('ready')} onError={() => setStatus('error')} />
-    </a>
-  </>
-}
-
 function Cases({ me, language, onChanged, message }: { me: Me; language: Language; onChanged: () => Promise<void>; message: (e: unknown) => string }) {
   const t = TEXT[language]
   const [rank, setRank] = useState(() => me.cases.find(item => !item.decided)?.rank ?? 1)
@@ -319,7 +306,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               </TabsContent>
               <TabsContent value="images" className="max-h-[70vh] overflow-y-auto pr-2">
                 {(['satellite', 'osm'] as const).map(kind => <section key={kind} className="mt-4"><h3 className="font-medium">{kind === 'satellite' ? t.satellite : t.map}</h3>
-                  {data.images[kind] ? <StudyImage src={`/api/study/me/cases/${rank}/images/${kind}`} label={kind === 'satellite' ? t.satellite : t.map} language={language} /> : <p className="py-2 text-sm text-muted-foreground">{t.missing}</p>}
+                  {data.images[kind] ? <ZoomableImage key={`${rank}/${kind}`} src={`/api/study/me/cases/${rank}/images/${kind}`} label={kind === 'satellite' ? t.satellite : t.map} language={language} /> : <p className="py-2 text-sm text-muted-foreground">{t.missing}</p>}
                 </section>)}
               </TabsContent>
               <TabsContent value="tags" className="max-h-[65vh] overflow-y-auto">
