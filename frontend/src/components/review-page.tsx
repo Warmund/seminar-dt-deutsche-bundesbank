@@ -1,5 +1,5 @@
 import { ReviewProgressList } from '@/components/review-results-page'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -24,6 +24,17 @@ function CodeSelect({value,onChange,label}:{value:string;onChange:(v:string)=>vo
 function ReviewImage({src,label}:{src:string;label:string}){
  const [status,setStatus]=useState<'loading'|'ready'|'error'>('loading')
  const [zoom,setZoom]=useState(100)
+ const dragPosition = useRef({x:0,y:0})
+ const attachWheelZoom = useCallback((viewport: HTMLDivElement | null) => {
+  if(!viewport)return
+  function zoomWithWheel(event: WheelEvent){
+   if(event.ctrlKey || event.deltaY===0)return
+   event.preventDefault()
+   setZoom(value=>Math.max(100,Math.min(300,value-Math.sign(event.deltaY)*10)))
+  }
+  viewport.addEventListener('wheel',zoomWithWheel,{passive:false})
+  return ()=>viewport.removeEventListener('wheel',zoomWithWheel)
+ },[])
 
  return <Dialog onOpenChange={open=>{if(open)setZoom(100)}}>
   {status==='loading'&&<div role="status" className="mt-2 overflow-hidden rounded-md bg-muted">
@@ -43,8 +54,19 @@ function ReviewImage({src,label}:{src:string;label:string}){
     <Input id="review-image-zoom" className="w-40" type="range" min="100" max="300" step="10" value={zoom} onChange={event=>setZoom(Number(event.target.value))}/>
     <output htmlFor="review-image-zoom">{zoom} %</output>
    </div>
-   <div className="max-h-[70vh] overflow-auto rounded-md border" tabIndex={0} role="region" aria-label="Zoombare Bildansicht">
-    <img className="max-w-none" style={{width:`${zoom}%`}} src={src} alt={label}/>
+   <div ref={attachWheelZoom} className="max-h-[70vh] min-w-0 overflow-auto rounded-md border" tabIndex={0} role="region" aria-label="Zoombare Bildansicht">
+    <img className="max-w-none cursor-grab select-none active:cursor-grabbing" style={{width:`${zoom}%`}} src={src} alt={label} draggable={false}
+     onPointerDown={event=>{
+      if(event.pointerType!=='mouse' || event.button!==0)return
+      dragPosition.current={x:event.clientX,y:event.clientY}
+      event.currentTarget.setPointerCapture(event.pointerId)
+     }}
+     onPointerMove={event=>{
+      if(!(event.buttons&1) || !event.currentTarget.hasPointerCapture(event.pointerId))return
+      const {x,y}=dragPosition.current
+      event.currentTarget.parentElement?.scrollBy(x-event.clientX,y-event.clientY)
+      dragPosition.current={x:event.clientX,y:event.clientY}
+     }}/>
    </div>
   </DialogContent>
  </Dialog>
