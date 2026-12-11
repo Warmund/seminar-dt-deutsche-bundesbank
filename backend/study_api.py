@@ -56,7 +56,7 @@ def ensure_schema(connection):
     if _schema_ready:
         return
     # Columns added after the first release; when any is missing the idempotent DDL runs once.
-    required = [('study_sessions', 'invite_id'), ('study_case_sets', 'difficulty'), ('study_case_sets', 'order_mode'), ('study_sessions', 'order_index')]
+    required = [('study_sessions', 'invite_id'), ('study_case_sets', 'difficulty'), ('study_case_sets', 'order_mode'), ('study_sessions', 'order_index'), ('study_sessions', 'questionnaire_draft')]
     present = {(row['table_name'], row['column_name']) for row in connection.execute(
         "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name LIKE 'study_%%'").fetchall()}
     tables = connection.execute("SELECT to_regclass('study_access_tokens') IS NOT NULL AND to_regclass('study_invites') IS NOT NULL AS ok").fetchone()['ok']
@@ -209,8 +209,11 @@ def me(connection: StudyDB, session=Depends(participant)):
         'SELECT e.rank, i.name, e.final_code IS NOT NULL AS decided FROM study_entries e '
         'JOIN classification_run_items i ON i.run_id=%s AND i.position=e.position WHERE e.session_id=%s ORDER BY e.rank',
         (session['run_id'], session['id'])).fetchall()
-    return {'participant_code': session['participant_code'], 'language': session['language'], 'status': session['status'],
-            'cases': entries if session['status'] != 'created' else [], 'total': len(entries)}
+    state = {'participant_code': session['participant_code'], 'language': session['language'], 'status': session['status'],
+             'cases': entries if session['status'] != 'created' else [], 'total': len(entries)}
+    if session['status'] == 'questionnaire':
+        state['questionnaire_draft'] = session['questionnaire_draft']
+    return state
 
 
 @app.post('/api/study/me/start', dependencies=[Depends(origin_check)])
@@ -358,21 +361,91 @@ class Tlx(BaseModel):
     frustration: Scale
 
 
-class Questionnaire(BaseModel):
+Rating = Annotated[int, Field(ge=1, le=5)]
+HelpRating = Rating | Literal['not_used']
+OpenAnswer = Annotated[str, Field(max_length=5000)]
+
+
+class QuestionnaireAnswers(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    tlx: Tlx
-    usability: int = Field(ge=1, le=5)
-    comment: str = Field(default='', max_length=5000)
 
 
-@app.post('/api/study/me/questionnaire', dependencies=[Depends(origin_check)])
-def questionnaire(data: Questionnaire, connection: StudyDB, session=Depends(participant)):
+class Collaboration(QuestionnaireAnswers):
+    trust: Rating
+    rely: Rating
+    assess: Rating
+    usability: Rating
+
+
+class Helpfulness(QuestionnaireAnswers):
+    texts: HelpRating
+    images: HelpRating
+    tags: HelpRating
+    clues: HelpRating
+    proposal: HelpRating
+    confidence: HelpRating
+    chat: HelpRating
+
+
+class PriorKnowledge(QuestionnaireAnswers):
+    classification: Literal['no', 'rarely', 'regularly']
+    chatbots: Literal['never', 'less_than_monthly', 'monthly', 'weekly', 'daily']
+
+
+class OpenQuestions(QuestionnaireAnswers):
+    helped: OpenAnswer
+    followed: OpenAnswer
+
+
+class TlxBlock(QuestionnaireAnswers):
+    block: Literal['tlx']
+    answers: Tlx
+
+
+class CollaborationBlock(QuestionnaireAnswers):
+    block: Literal['collaboration']
+    answers: Collaboration
+
+
+class HelpfulnessBlock(QuestionnaireAnswers):
+    block: Literal['helpfulness']
+    answers: Helpfulness
+
+
+class PriorKnowledgeBlock(QuestionnaireAnswers):
+    block: Literal['prior_knowledge']
+    answers: PriorKnowledge
+
+
+class OpenQuestionsBlock(QuestionnaireAnswers):
+    block: Literal['open_questions']
+    answers: OpenQuestions
+
+
+QuestionnaireBlock = Annotated[TlxBlock | CollaborationBlock | HelpfulnessBlock | PriorKnowledgeBlock | OpenQuestionsBlock,
+                               Field(discriminator='block')]
+QUESTIONNAIRE_BLOCKS = ('tlx', 'collaboration', 'helpfulness', 'prior_knowledge', 'open_questions')
+
+
+@app.put('/api/study/me/questionnaire', dependencies=[Depends(origin_check)])
+def questionnaire(data: QuestionnaireBlock, connection: StudyDB, session=Depends(participant)):
     row = locked_session(connection, session, allowed=('questionnaire',))
-    tlx = data.tlx.model_dump()
+    answers = row['questionnaire_draft']
+    previous = QUESTIONNAIRE_BLOCKS[:QUESTIONNAIRE_BLOCKS.index(data.block)]
+    if not all(block in answers for block in previous):
+        raise HTTPException(409, 'questionnaire_block_order')
+    answers[data.block] = data.answers.model_dump()
+    if data.block != 'open_questions':
+        connection.execute('UPDATE study_sessions SET questionnaire_draft=%s WHERE id=%s', (Jsonb(answers), row['id']))
+        return {'ok': True}
+
+    answers['open_questions'] = {key: value.strip() for key, value in answers['open_questions'].items()}
+    usability = answers['collaboration']['usability']
+    answers['usability'] = usability
     connection.execute(
-        'INSERT INTO study_questionnaires(session_id,language,answers,raw_tlx,usability,comment) VALUES (%s,%s,%s,%s,%s,%s)',
-        (row['id'], row['language'], Jsonb({'tlx': tlx, 'usability': data.usability}), study_evaluation.raw_tlx(tlx), data.usability, data.comment.strip()))
-    connection.execute("UPDATE study_sessions SET status='completed', finished_at=now() WHERE id=%s", (row['id'],))
+        'INSERT INTO study_questionnaires(session_id,language,answers,raw_tlx,usability) VALUES (%s,%s,%s,%s,%s)',
+        (row['id'], row['language'], Jsonb(answers), study_evaluation.raw_tlx(answers['tlx']), usability))
+    connection.execute("UPDATE study_sessions SET status='completed', finished_at=now(), questionnaire_draft='{}' WHERE id=%s", (row['id'],))
     log_event(connection, row['id'], 'questionnaire')
     return {'ok': True}
 
@@ -756,8 +829,15 @@ ENTRY_COLUMNS = ['participant_code', 'pilot', 'session_id', 'case_set_id', 'rank
                  'difficulty', 'cell', 'confidence',
                  'decision', 'final_code', 'correct', 'outcome', 'certainty', 'certainty_normalized', 'active_seconds', 'visits', 'chats',
                  'changes', 'rationale', 'first_shown_at', 'first_saved_at', 'last_saved_at']
+NEW_QUESTIONNAIRE_FIELDS = {
+    'collaboration': tuple(key for key in Collaboration.model_fields if key != 'usability'),
+    'helpfulness': tuple(Helpfulness.model_fields),
+    'prior_knowledge': tuple(PriorKnowledge.model_fields),
+    'open_questions': tuple(OpenQuestions.model_fields),
+}
 QUESTIONNAIRE_COLUMNS = ['participant_code', 'pilot', 'session_id', 'case_set_id', 'language', *[f'tlx_{s}' for s in study_evaluation.TLX_SCALES],
-                         'raw_tlx', 'usability', 'comment', 'submitted_at']
+                         'raw_tlx', 'usability', 'comment', 'submitted_at',
+                         *(f'{block}_{key}' for block, keys in NEW_QUESTIONNAIRE_FIELDS.items() for key in keys)]
 
 
 def csv_response(columns, rows, filename):
@@ -788,6 +868,9 @@ def export(connection: StudyDB, kind: Literal['json', 'entries', 'questionnaires
     if kind == 'questionnaires':
         for row in questionnaires:
             row.update({f'tlx_{scale}': value for scale, value in row['answers']['tlx'].items()})
+            for block, keys in NEW_QUESTIONNAIRE_FIELDS.items():
+                values = row['answers'].get(block, {})
+                row.update({f'{block}_{key}': values.get(key) for key in keys})
         return csv_response(QUESTIONNAIRE_COLUMNS, questionnaires, 'nutzerstudie-fragebogen.csv')
     sessions_list = session_rows(connection, where, params)
     events = connection.execute(f'SELECT v.* FROM study_events v JOIN study_sessions s ON s.id=v.session_id WHERE {where} ORDER BY v.id', params).fetchall()

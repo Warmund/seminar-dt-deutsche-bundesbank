@@ -13,10 +13,11 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { INTRO, SECTION_CODES, TEXT, TLX, TLX_SCALES, sectionName, type Language, type TlxScale } from '@/lib/study-i18n'
+import { INTRO, SECTION_CODES, TEXT, TLX, sectionName, type Language, type TlxScale } from '@/lib/study-i18n'
+import { questionnaireBlocks, questionnaireLabels, type QuestionnaireDraft } from '@/lib/study-questionnaire'
 
 type Status = 'created' | 'running' | 'questionnaire' | 'completed'
-type Me = { participant_code: string; language: Language; status: Status; cases: { rank: number; name: string; decided: boolean }[]; total: number }
+type Me = { participant_code: string; language: Language; status: Status; cases: { rank: number; name: string; decided: boolean }[]; total: number; questionnaire_draft?: QuestionnaireDraft }
 type CaseData = {
   rank: number; total: number; name: string; texts: Record<string, string>; tags: Record<string, unknown>
   images: Record<'satellite' | 'osm', boolean>; clues: Record<string, string>
@@ -81,7 +82,7 @@ export function StudyParticipantPage() {
   const side = <Badge variant="outline">{t.participant}: {me.participant_code}</Badge>
   if (me.status === 'created') return <Shell language={language} side={side}><Intro language={language} onStart={async () => { await call('me/start', 'POST'); await refresh() }} message={message} /></Shell>
   if (me.status === 'running') return <Shell language={language} side={side}><Cases me={me} language={language} onChanged={refresh} message={message} /></Shell>
-  if (me.status === 'questionnaire') return <Shell language={language} side={side}><QuestionnaireForm language={language} onDone={refresh} message={message} /></Shell>
+  if (me.status === 'questionnaire') return <Shell language={language} side={side}><QuestionnaireForm initial={me.questionnaire_draft} language={language} onDone={refresh} message={message} /></Shell>
   return <Shell language={language} side={side}><Card className="mx-auto mt-12 max-w-xl"><CardHeader><CardTitle role="heading" aria-level={1}>{t.doneTitle}</CardTitle><CardDescription>{t.doneText}</CardDescription></CardHeader></Card></Shell>
 }
 
@@ -128,7 +129,7 @@ function Intro({ language, onStart, message }: { language: Language; onStart: ()
 function ScaleButtons({ value, onChange, values, label, low, high, compact = false }: { value: number | null; onChange: (value: number) => void; values: number[]; label: string; low: string; high: string; compact?: boolean }) {
   return <div className="flex flex-col gap-1">
     <div role="radiogroup" aria-label={label} className={compact ? 'grid gap-0.5' : 'flex gap-2'} style={compact ? { gridTemplateColumns: `repeat(${values.length}, minmax(0, 1fr))` } : undefined}>
-      {values.map(option => <Button key={option} type="button" role="radio" aria-checked={value === option} aria-label={`${option}`} variant={value === option ? 'default' : 'outline'} className={compact ? 'h-8 min-w-0 px-0 text-[0.65rem]' : 'flex-1'} onClick={() => onChange(option)}>{compact ? (option % 50 === 0 ? option : '') : option}</Button>)}
+      {values.map(option => <Button key={option} type="button" role="radio" aria-checked={value === option} aria-label={`${option}`} variant={value === option ? 'default' : 'outline'} className={compact ? 'h-8 min-w-0 px-0 text-[0.65rem]' : 'flex-1'} onClick={() => onChange(option)}>{compact ? (option === value || option % 50 === 0 ? option : '') : option}</Button>)}
     </div>
     <p className="flex justify-between text-xs text-muted-foreground"><span>{low}</span><span>{high}</span></p>
   </div>
@@ -337,37 +338,97 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   </div>
 }
 
-function QuestionnaireForm({ language, onDone, message }: { language: Language; onDone: () => Promise<void>; message: (e: unknown) => string }) {
+const tlxSteps = Array.from({ length: 21 }, (_, index) => index * 5)
+const ratingSteps = [1, 2, 3, 4, 5]
+
+function QuestionnaireForm({ initial, language, onDone, message }: {
+  initial?: QuestionnaireDraft; language: Language; onDone: () => Promise<void>; message: (error: unknown) => string
+}) {
   const t = TEXT[language]
-  const [tlx, setTlx] = useState<Record<TlxScale, number | null>>({ mental: null, physical: null, temporal: null, performance: null, effort: null, frustration: null })
-  const [usability, setUsability] = useState<number | null>(null)
-  const [comment, setComment] = useState('')
+  const blocks = questionnaireBlocks(language)
+  const labels = questionnaireLabels(language)
+  const [answers, setAnswers] = useState(initial ?? {})
+  const [index, setIndex] = useState(() => Math.max(0, blocks.findIndex(block => !initial?.[block.id])))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const complete = TLX_SCALES.every(scale => tlx[scale] !== null) && usability !== null
-  const steps = Array.from({ length: 21 }, (_, index) => index * 5)
-  async function submit() {
-    if (!complete) { setError(t.answerAll); return }
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { heading.current?.focus() }, [index])
+
+  const block = blocks[index]
+  const current = answers[block.id] ?? {}
+  const firstQuestion = blocks.slice(0, index).reduce((count, item) => count + item.questions.length, 1)
+  const last = block.id === 'open_questions'
+
+  function setAnswer(id: string, value: number | string) {
+    setAnswers(previous => ({ ...previous, [block.id]: { ...previous[block.id], [id]: value } }))
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!last && block.questions.some(question => current[question.id] === undefined)) {
+      setError(t.answerAll)
+      return
+    }
+    const payload = Object.fromEntries(block.questions.map(question => [question.id, current[question.id] ?? '']))
     setBusy(true)
     setError('')
-    try { await call('me/questionnaire', 'POST', { tlx, usability, comment: comment.trim() }); await onDone() } catch (e) { setError(message(e)) } finally { setBusy(false) }
+    try {
+      await call('me/questionnaire', 'PUT', { block: block.id, answers: payload })
+      if (last) await onDone()
+      else setIndex(value => value + 1)
+    } catch (e) { setError(message(e)) }
+    finally { setBusy(false) }
   }
+
   return <Card className="mx-auto max-w-3xl">
-    <CardHeader><CardTitle role="heading" aria-level={1} className="text-xl">{t.questionnaireTitle}</CardTitle><CardDescription>{t.questionnaireText}</CardDescription></CardHeader>
-    <CardContent><FieldGroup>
-      {TLX_SCALES.map(scale => <Field key={scale}>
-        <FieldLabel>{TLX[language][scale].title}</FieldLabel>
-        <p className="text-sm text-muted-foreground">{TLX[language][scale].question}</p>
-        <ScaleButtons compact value={tlx[scale]} onChange={value => setTlx(current => ({ ...current, [scale]: value }))} values={steps} label={TLX[language][scale].title} low={TLX[language][scale].low} high={TLX[language][scale].high} />
-      </Field>)}
-      <Field>
-        <FieldLabel>{t.usabilityTitle}</FieldLabel>
-        <p className="text-sm text-muted-foreground">{t.usabilityQuestion}</p>
-        <ScaleButtons value={usability} onChange={setUsability} values={[1, 2, 3, 4, 5]} label={t.usabilityQuestion} low={t.usabilityLow} high={t.usabilityHigh} />
-      </Field>
-      <Field><FieldLabel htmlFor="study-comment">{t.comment}</FieldLabel><Textarea id="study-comment" value={comment} maxLength={5000} onChange={e => setComment(e.target.value)} /></Field>
-      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      <Button disabled={busy} onClick={submit}>{t.submit}</Button>
-    </FieldGroup></CardContent>
+    <CardHeader>
+      <CardTitle role="heading" aria-level={1} className="text-xl">{t.questionnaireTitle}</CardTitle>
+      <CardDescription>{t.questionnaireText}</CardDescription>
+    </CardHeader>
+    <CardContent>
+      <form onSubmit={submit} className="flex flex-col gap-5">
+        <h2 ref={heading} tabIndex={-1} className="font-semibold">{labels.block} {String.fromCharCode(65 + index)} · {block.title}</h2>
+        {block.instruction && <p className="text-sm text-muted-foreground">{block.instruction}</p>}
+        <fieldset disabled={busy} className="min-w-0">
+          <FieldGroup>
+            {block.questions.map((question, offset) => {
+              const value = current[question.id]
+              const id = `study-question-${question.id}`
+              const number = firstQuestion + offset
+              if (last) return <Field key={id}>
+                <FieldLabel htmlFor={id}>{number}. {question.label}</FieldLabel>
+                <Textarea id={id} value={typeof value === 'string' ? value : ''} maxLength={5000} onChange={event => setAnswer(question.id, event.target.value)} />
+              </Field>
+              if (question.options) return <Field key={id}>
+                <FieldLabel id={id}>{number}. {question.label}</FieldLabel>
+                <div role="radiogroup" aria-labelledby={id} className="flex flex-wrap gap-x-4 gap-y-2">
+                  {question.options.map(([option, label]) => <label key={option} className="flex items-center gap-2 text-sm">
+                    <input type="radio" name={id} checked={value === option} onChange={() => setAnswer(question.id, option)} />
+                    {label}
+                  </label>)}
+                </div>
+              </Field>
+
+              const tlx = block.id === 'tlx' ? TLX[language][question.id as TlxScale] : null
+              const scale = block.id === 'helpfulness' ? labels.helpfulScale : labels.agreement
+              return <Field key={id}>
+                <FieldLabel>{number}. {tlx?.title ?? question.label}</FieldLabel>
+                {tlx && <p className="text-sm text-muted-foreground">{question.label}</p>}
+                <ScaleButtons compact={!!tlx} value={typeof value === 'number' ? value : null}
+                  onChange={rating => setAnswer(question.id, rating)} values={tlx ? tlxSteps : ratingSteps} label={question.label}
+                  low={tlx?.low ?? `1 · ${scale[0]}`} high={tlx?.high ?? `5 · ${scale[1]}`} />
+                {block.id === 'helpfulness' && <Button type="button" className="w-fit" aria-pressed={value === 'not_used'}
+                  variant={value === 'not_used' ? 'default' : 'outline'} onClick={() => setAnswer(question.id, 'not_used')}>{labels.notUsed}</Button>}
+              </Field>
+            })}
+          </FieldGroup>
+        </fieldset>
+        {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+        <div className="flex justify-between gap-3">
+          {index > 0 && <Button type="button" variant="outline" disabled={busy} onClick={() => { setError(''); setIndex(value => value - 1) }}>{t.previous}</Button>}
+          <Button className="ml-auto" type="submit" disabled={busy}>{last ? t.submit : t.codeSubmit}</Button>
+        </div>
+      </form>
+    </CardContent>
   </Card>
 }

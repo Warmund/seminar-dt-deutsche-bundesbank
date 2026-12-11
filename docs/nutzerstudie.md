@@ -5,7 +5,7 @@ Diese Anleitung beschreibt den Ablauf einer Sitzung im Prototyp. Technische Deta
 ## Vorbereitung (einmalig)
 
 1. Unter **Nutzerstudie → Fallsets** ein Fallset anlegen: Klassifikationslauf wählen, Fälle frei auswählen oder mit „Vorschlagen“ einen Vorschlag erzeugen und anpassen, speichern.
-2. Den Platzhaltertext der Begrüßung in `frontend/src/lib/study-i18n.ts` (`INTRO`) durch den abgestimmten Text ersetzen und die deutschen Fragebogenformulierungen prüfen.
+2. Den Platzhaltertext der Begrüßung in `frontend/src/lib/study-i18n.ts` (`INTRO`) durch den abgestimmten Text ersetzen und vor Beginn prüfen.
 
 ## Pro Sitzung
 

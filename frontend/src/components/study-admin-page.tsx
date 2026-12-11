@@ -10,6 +10,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { questionnaireBlocks, questionnaireLabels, type QuestionnaireDraft } from '@/lib/study-questionnaire'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { SECTION_CODES, TLX, TLX_SCALES, sectionName } from '@/lib/study-i18n'
@@ -492,7 +493,7 @@ function RunList() {
 }
 
 function RunDetail({ id }: { id: string }) {
-  const [data, setData] = useState<{ session: Session; entries: Entry[]; questionnaire: { answers: { tlx: Record<string, number>; usability: number }; raw_tlx: number; usability: number; comment: string; language: 'de' | 'en' } | null; events: { id: number; position: number | null; action: string; created_at: string }[] } | null>(null)
+  const [data, setData] = useState<{ session: Session; entries: Entry[]; questionnaire: { answers: QuestionnaireDraft & { tlx: Record<string, number>; usability: number }; raw_tlx: number; usability: number; comment: string; language: 'de' | 'en' } | null; events: { id: number; position: number | null; action: string; created_at: string }[] } | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
@@ -536,9 +537,28 @@ function RunDetail({ id }: { id: string }) {
       <Table><TableBody>
         {TLX_SCALES.map(scale => <TableRow key={scale}><TableCell>{TLX.de[scale].title}</TableCell><TableCell className="text-right tabular-nums">{questionnaire.answers.tlx[scale]}</TableCell></TableRow>)}
         <TableRow><TableCell className="font-medium">Raw NASA-TLX (Mittelwert)</TableCell><TableCell className="text-right font-medium tabular-nums">{number(questionnaire.raw_tlx)}</TableCell></TableRow>
-        <TableRow><TableCell>Nutzungsabsicht (1–5)</TableCell><TableCell className="text-right tabular-nums">{questionnaire.usability}</TableCell></TableRow>
-        <TableRow><TableCell>Anmerkungen</TableCell><TableCell className="whitespace-normal">{questionnaire.comment || '–'}</TableCell></TableRow>
-      </TableBody></Table>
+        {!questionnaire.answers.collaboration && <>
+          <TableRow><TableCell>Nutzungsabsicht (1–5)</TableCell><TableCell className="text-right tabular-nums">{questionnaire.usability}</TableCell></TableRow>
+          <TableRow><TableCell>Anmerkungen</TableCell><TableCell className="whitespace-normal">{questionnaire.comment || '–'}</TableCell></TableRow>
+        </>}
+      </TableBody>
+      {questionnaireBlocks('de').slice(1).map(block => {
+        const answers = questionnaire.answers[block.id]
+        if (!answers) return null
+        return <TableBody key={block.id}>
+          <TableRow><TableHead colSpan={2}>{block.title}</TableHead></TableRow>
+          {block.questions.map(question => {
+            const value = answers[question.id]
+            const display = question.options?.find(([key]) => key === value)?.[1] ??
+              (value === 'not_used' ? questionnaireLabels('de').notUsed : value)
+            return <TableRow key={question.id}>
+              <TableCell className="whitespace-normal">{question.label}</TableCell>
+              <TableCell className="whitespace-pre-wrap break-words">{display || '–'}</TableCell>
+            </TableRow>
+          })}
+        </TableBody>
+      })}
+      </Table>
     </CardContent></Card>}
     <details className="rounded-xl border bg-card px-4 py-3 text-sm"><summary className="cursor-pointer text-muted-foreground">Ereignisprotokoll ({data.events.length})</summary>
       <Table><TableBody>{data.events.map(event => <TableRow key={event.id}><TableCell className="tabular-nums">{new Date(event.created_at).toLocaleTimeString('de-DE')}</TableCell><TableCell>{event.action}</TableCell><TableCell>{event.position === null ? '' : entries.find(item => item.position === event.position)?.rank ?? ''}</TableCell></TableRow>)}</TableBody></Table>
