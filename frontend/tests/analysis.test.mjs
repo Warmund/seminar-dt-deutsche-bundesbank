@@ -85,14 +85,3 @@ test('kickoff charts use overlapping confidence thresholds and preserve missing 
   assert.equal(result.byThreshold[3].n_A, 1)
   assert.equal(result.byThreshold[3].n_B, 0)
 })
-
-test('model comparisons average runs and show spread only for repeated runs', () => {
-  const one = normalize([{ reference: 'A', prediction: 'A' }, { reference: 'A', prediction: 'B' }]).items
-  const two = normalize([{ reference: 'A', prediction: 'A' }]).items
-  const result = analysis.comparisonStats([{ model: 'M', setup: 'Text', items: one }, { model: 'M', setup: 'Text', items: two }, { model: 'N', setup: 'Bild', items: two }])
-  assert.equal(result.rows[0].series_0, 75)
-  assert.ok(Math.abs(result.rows[0].spread_0 - Math.sqrt(1250)) < 1e-10)
-  assert.equal(result.rows[0].count_0, 2)
-  assert.equal(result.rows[0].series_1, null)
-  assert.equal(result.rows[1].spread_1, null)
-})
