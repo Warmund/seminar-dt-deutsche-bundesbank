@@ -150,7 +150,7 @@ function CaseSetsSection() {
             <TableCell className="text-right"><div className="flex justify-end gap-2">
               <Button size="sm" variant="outline" onClick={() => setDraft({ id: item.id, name: item.name, note: item.note, run_id: item.run_id, threshold: item.threshold, positions: item.positions, difficulty: item.difficulty ?? {}, order_mode: item.order_mode ?? 'random' })}>{item.locked ? 'Ansehen' : 'Bearbeiten'}</Button>
               <Button size="sm" variant="outline" onClick={() => copy(item)}><Copy data-icon="inline-start" />Kopieren</Button>
-              <Button size="sm" variant="ghost" disabled={item.sessions > 0} onClick={() => setRemove(item)}>Löschen</Button>
+              <Button size="sm" variant="ghost" onClick={() => setRemove(item)}>Löschen</Button>
             </div></TableCell>
           </TableRow>)}
           {!sets.length && <TableRow><TableCell colSpan={7} className="py-6 text-muted-foreground">Noch kein Fallset angelegt.</TableCell></TableRow>}
@@ -158,7 +158,7 @@ function CaseSetsSection() {
       </Table>
       <p className="mt-4 text-xs text-muted-foreground">Ein Fallset bleibt bearbeitbar, solange nur Probeläufe existieren. Sobald ein echter Testlauf angelegt ist, wird es festgeschrieben; Änderungen dann über „Kopieren“.</p>
     </CardContent></Card>
-    <Confirm open={!!remove} title="Fallset löschen?" text={`„${remove?.name}“ wird gelöscht.`} action="Löschen" destructive onConfirm={confirmRemove} onClose={() => setRemove(null)} />
+    <Confirm open={!!remove} title="Fallset löschen?" text={`„${remove?.name}“ wird mit allen zugehörigen Testläufen, Entscheidungen, Zeiten, Rückfragen, Fragebögen und Zugangscodes endgültig gelöscht.`} action="Endgültig löschen" destructive onConfirm={confirmRemove} onClose={() => setRemove(null)} />
   </Page>
 }
 

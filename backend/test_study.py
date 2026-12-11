@@ -94,7 +94,6 @@ def test_full_study_flow(study):
     assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}/difficulty", json={'difficulty': {'5': 'easy'}}).status_code == 422
     assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}/difficulty", json={'difficulty': {'0': 'medium'}}).status_code == 422
     assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}/difficulty", json={'difficulty': labels}).json()['difficulty'] == labels
-    assert admin.delete(f"/api/study/admin/case-sets/{case_set['id']}").status_code == 409
     copy = admin.post(f"/api/study/admin/case-sets/{case_set['id']}/copy")
     assert copy.status_code == 201 and copy.json()['positions'] == [0, 1, 2, 3]
     assert admin.get('/api/study/admin/case-sets').json()['items'][1]['locked'] is True
@@ -246,6 +245,25 @@ def test_full_study_flow(study):
     assert orders[:4] == expected and orders[4] == expected[0]
     listed = [item for item in admin.get('/api/study/admin/sessions').json()['items'] if item['case_set_id'] == rotation['id']]
     assert sorted(item['order_index'] for item in listed) == [0, 0, 1, 2, 3] and all(item['order_mode'] == 'balanced' for item in listed)
+
+    # Deleting a fallset also removes completed studies, dependent data, and access.
+    own_invite = admin.post('/api/study/admin/invites', json={'case_set_id': case_set['id']}).json()
+    deleted_sessions = [item['id'] for item in remaining]
+    with study.db() as c:
+        for table in ('study_entries', 'study_events', 'study_questionnaires', 'study_access_tokens'):
+            assert c.execute(f'SELECT 1 FROM {table} WHERE session_id=%s LIMIT 1', (session_id,)).fetchone()
+    assert admin.delete(f"/api/study/admin/case-sets/{case_set['id']}").status_code == 200
+    assert admin.delete(f"/api/study/admin/case-sets/{case_set['id']}").status_code == 404
+    assert {item['id'] for item in admin.get('/api/study/admin/case-sets').json()['items']} == {rotation['id'], copy.json()['id']}
+    assert len(admin.get('/api/study/admin/sessions').json()['items']) == 5
+    assert person.get('/api/study/me').status_code == 401
+    assert first.get('/api/study/me').status_code == 401
+    for access_code in (code, own_invite['access_code']):
+        assert third.post('/api/study/access', json={'code': access_code}).status_code == 401
+    with study.db() as c:
+        for table in ('study_entries', 'study_events', 'study_questionnaires', 'study_access_tokens'):
+            assert not c.execute(f'SELECT 1 FROM {table} WHERE session_id=ANY(%s::uuid[]) LIMIT 1', (deleted_sessions,)).fetchone()
+        assert c.execute('SELECT count(*) AS n FROM classification_run_items WHERE run_id=%s', (study.run_id,)).fetchone()['n'] == 7
 
 
 def test_study_tables_are_created_on_first_use():
