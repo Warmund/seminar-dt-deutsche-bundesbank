@@ -42,6 +42,24 @@ export function stats(items: Item[]) {
   }
   return { valid, bins, ece, auc: correct.length && wrong.length ? wins/(correct.length*wrong.length) : null, accuracy: items.length ? items.filter(x => x.prediction === x.reference).length/items.length : null }
 }
+export function precisionRecall(items: Item[]) {
+  const ranked = items
+    .flatMap(item => item.confidence === null ? [] : [{ score: item.confidence, correct: item.prediction === item.reference }])
+    .sort((a, b) => b.score - a.score)
+  const positives = ranked.filter(item => item.correct).length
+  if (positives === 0) return { points: [], scored: ranked.length }
+
+  const points = [{ recall: 0, precision: 100 }]
+  let correct = 0
+  for (const [index, item] of ranked.entries()) {
+    if (item.correct) correct++
+    if (ranked[index + 1]?.score !== item.score) {
+      points.push({ recall: correct / positives * 100, precision: correct / (index + 1) * 100 })
+    }
+  }
+  return { points, scored: ranked.length }
+}
+
 export function threshold(items: Item[], t: number) {
   const valid = items.filter(x => x.confidence !== null)
   const auto = valid.filter(x => x.prediction !== 'UNK' && x.confidence! >= t)

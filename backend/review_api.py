@@ -182,4 +182,4 @@ def evaluation(run_id:uuid.UUID,participant_id:int,connection:Connection,user=De
     route=lambda item:required(item,settings)
     if not progress(items,route)['completed']:raise HTTPException(409,'Die Prüfung ist noch nicht abgeschlossen.')
     return {'name':run['name'],'model':run['model'],'username':participant['username'],'metrics':evaluate(items,route),
-            'items':[{'position':item['position'],'name':item['name'],'reference':item['reference'],'ai':(item['result'] or {}).get('prediction',{}).get('category'),'final_code':item['final_code'],'initial_code':item['initial_code'],'certainty':item['certainty'],'comment':item['comment']} for item in items if route(item)]}
+            'items':[{'position':item['position'],'name':item['name'],'reference':item['reference'],'ai':(item['result'] or {}).get('prediction',{}).get('category'),'confidence':(item['result'] or {}).get('confidence'),'final_code':item['final_code'],'initial_code':item['initial_code'],'certainty':item['certainty'],'comment':item['comment']} for item in items if route(item)]}
