@@ -18,9 +18,9 @@ import { belowThreshold, suggest, summarize, williams, type Candidate } from '@/
 type Run = { id: string; name: string; model: string; owner: string; done: number; total: number; created_at: string }
 type Level = 'easy' | 'hard'
 type OrderMode = 'random' | 'balanced'
-type CaseSet = { id: number; name: string; run_id: string; run_name: string; model: string; positions: number[]; threshold: number | null; note: string; difficulty: Record<string, Level>; order_mode: OrderMode; sessions: number; real_sessions: number; locked: boolean; created_at: string; created_by_name: string }
+type CaseSet = { id: number; name: string; run_id: string; run_name: string; model: string; positions: number[]; threshold: number | null; note: string; difficulty: Record<string, Level>; order_mode: OrderMode; sessions: number; locked: boolean; created_at: string; created_by_name: string }
 type Session = {
-  id: string; case_set_id: number; case_set_name: string; participant_code: string; language: 'de' | 'en'; pilot: boolean
+  id: string; case_set_id: number; case_set_name: string; participant_code: string; language: 'de' | 'en'
   status: 'created' | 'running' | 'questionnaire' | 'completed' | 'aborted'; created_at: string; started_at: string | null; cases_finished_at: string | null; finished_at: string | null
   case_seconds: number | null; raw_tlx: number | null; usability: number | null; total: number; decided: number; correct: number; scored: number
   accuracy: number | null; chats: number; active_seconds: number; created_by_name: string; access_code: string | null; invite_id: number | null; order_index: number | null; order_mode: OrderMode
@@ -145,7 +145,7 @@ function CaseSetsSection() {
             <TableCell><span>{item.run_name}</span><p className="text-xs text-muted-foreground">{item.model}</p></TableCell>
             <TableCell className="tabular-nums">{item.positions.length}<p className="text-xs text-muted-foreground">{Object.keys(item.difficulty ?? {}).length} mit Schwierigkeit · {item.order_mode === 'balanced' ? 'ausbalanciert' : 'zufällig'}</p></TableCell>
             <TableCell className="tabular-nums">{item.threshold === null ? '–' : percent(item.threshold)}</TableCell>
-            <TableCell className="tabular-nums">{item.real_sessions} echt · {item.sessions - item.real_sessions} sonstige</TableCell>
+            <TableCell className="tabular-nums">{item.sessions}</TableCell>
             <TableCell>{item.locked ? <Badge variant="secondary">Festgeschrieben</Badge> : <Badge variant="outline">Bearbeitbar</Badge>}</TableCell>
             <TableCell className="text-right"><div className="flex justify-end gap-2">
               <Button size="sm" variant="outline" onClick={() => setDraft({ id: item.id, name: item.name, note: item.note, run_id: item.run_id, threshold: item.threshold, positions: item.positions, difficulty: item.difficulty ?? {}, order_mode: item.order_mode ?? 'random' })}>{item.locked ? 'Ansehen' : 'Bearbeiten'}</Button>
@@ -156,7 +156,7 @@ function CaseSetsSection() {
           {!sets.length && <TableRow><TableCell colSpan={7} className="py-6 text-muted-foreground">Noch kein Fallset angelegt.</TableCell></TableRow>}
         </TableBody>
       </Table>
-      <p className="mt-4 text-xs text-muted-foreground">Ein Fallset bleibt bearbeitbar, solange nur Probeläufe existieren. Sobald ein echter Testlauf angelegt ist, wird es festgeschrieben; Änderungen dann über „Kopieren“.</p>
+      <p className="mt-4 text-xs text-muted-foreground">Sobald ein Testlauf angelegt ist, wird die Fallauswahl festgeschrieben. Für eine andere Fallauswahl „Kopieren“ wählen.</p>
     </CardContent></Card>
     <Confirm open={!!remove} title="Fallset löschen?" text={`„${remove?.name}“ wird mit allen zugehörigen Testläufen, Entscheidungen, Zeiten, Rückfragen, Fragebögen und Zugangscodes endgültig gelöscht.`} action="Endgültig löschen" destructive onConfirm={confirmRemove} onClose={() => setRemove(null)} />
   </Page>
@@ -229,7 +229,7 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
   return <Page title={draft.id ? (locked ? 'Fallset ansehen' : 'Fallset bearbeiten') : 'Neues Fallset'} description="Die Kriterien aus dem Studienvorschlag sind nur Orientierung. Ihr könnt jede Kombination abgeschlossener Fälle wählen."
     actions={<><Button variant="outline" onClick={onClose}><ArrowLeft data-icon="inline-start" />Zurück</Button>{locked ? <Button disabled={busy} onClick={saveLevels}>{savedLevels ? 'Gespeichert' : 'Schwierigkeit speichern'}</Button> : <Button disabled={busy || !draft.name.trim() || !draft.positions.length} onClick={save}>Fallset speichern</Button>}</>}>
     <ErrorBox error={error} />
-    {locked && <Alert><AlertDescription>Für dieses Fallset gibt es echte Testläufe; die Fälle sind festgeschrieben. Die Schwierigkeit lässt sich weiter anpassen, weil sie nur die Auswertung betrifft. Für andere Fälle in der Übersicht „Kopieren“ wählen.</AlertDescription></Alert>}
+    {locked && <Alert><AlertDescription>Für dieses Fallset gibt es Testläufe; die Fälle sind festgeschrieben. Die Schwierigkeit lässt sich weiter anpassen, weil sie nur die Auswertung betrifft. Für andere Fälle in der Übersicht „Kopieren“ wählen.</AlertDescription></Alert>}
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
       <div className="flex flex-col gap-5">
         <Card className="shadow-none"><CardContent><FieldGroup className="grid gap-4 md:grid-cols-2">
@@ -324,11 +324,11 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
 // ---------------------------------------------------------------------------------------------------------------
 
 function nextCode(sessions: Session[]) {
-  const numbers = sessions.filter(item => !item.pilot).map(item => /^P(\d+)$/i.exec(item.participant_code)?.[1]).filter(Boolean).map(Number)
+  const numbers = sessions.map(item => /^P(\d+)$/i.exec(item.participant_code)?.[1]).filter(Boolean).map(Number)
   return `P${String((numbers.length ? Math.max(...numbers) : 0) + 1).padStart(2, '0')}`
 }
 
-type Invite = { id: number; case_set_id: number; case_set_name: string; access_code: string; language: 'de' | 'en'; pilot: boolean; active: boolean; sessions: number; completed: number; created_at: string; created_by_name: string }
+type Invite = { id: number; case_set_id: number; case_set_name: string; access_code: string; language: 'de' | 'en'; active: boolean; sessions: number; completed: number; created_at: string; created_by_name: string }
 type ShownCode = { code: string; title: string; shared: boolean }
 
 function CodeDialog({ shown, onClose }: { shown: ShownCode | null; onClose: () => void }) {
@@ -365,7 +365,7 @@ function RunList() {
   const [sessions, setSessions] = useState<Session[]>([])
   const [invites, setInvites] = useState<Invite[]>([])
   const [sets, setSets] = useState<CaseSet[]>([])
-  const [form, setForm] = useState({ case_set_id: '', participant_code: '', language: 'de', pilot: false, shared: false })
+  const [form, setForm] = useState({ case_set_id: '', participant_code: '', language: 'de', shared: false })
   const [codeTouched, setCodeTouched] = useState(false)
   const [shown, setShown] = useState<ShownCode | null>(null)
   const [confirm, setConfirm] = useState<Action | null>(null)
@@ -386,17 +386,17 @@ function RunList() {
     return () => window.clearInterval(timer)
   }, [load])
   const caseSetId = form.case_set_id || (sets[0] ? String(sets[0].id) : '')
-  const participantCode = codeTouched ? form.participant_code : form.pilot ? 'TEST' : nextCode(sessions.filter(item => String(item.case_set_id) === caseSetId && item.status !== 'aborted'))
+  const participantCode = codeTouched ? form.participant_code : nextCode(sessions.filter(item => String(item.case_set_id) === caseSetId && item.status !== 'aborted'))
 
   async function create() {
     setBusy(true)
     setError('')
     try {
       if (form.shared) {
-        const result = await api<{ access_code: string }>('invites', 'POST', { case_set_id: Number(caseSetId), language: form.language, pilot: form.pilot })
+        const result = await api<{ access_code: string }>('invites', 'POST', { case_set_id: Number(caseSetId), language: form.language })
         setShown({ code: result.access_code, title: 'Mehrfach-Code', shared: true })
       } else {
-        const result = await api<{ access_code: string }>('sessions', 'POST', { case_set_id: Number(caseSetId), participant_code: participantCode, language: form.language, pilot: form.pilot })
+        const result = await api<{ access_code: string }>('sessions', 'POST', { case_set_id: Number(caseSetId), participant_code: participantCode, language: form.language })
         setShown({ code: result.access_code, title: `Zugangscode für ${participantCode}`, shared: false })
         setCodeTouched(false)
       }
@@ -431,14 +431,13 @@ function RunList() {
     actions={<Button variant="outline" onClick={load}><RefreshCw data-icon="inline-start" />Aktualisieren</Button>}>
     <ErrorBox error={error} />
     <Card className="shadow-none">
-      <CardHeader><CardTitle>Neuer Testlauf</CardTitle><CardDescription>Einzelner Code für eine Person oder ein Mehrfach-Code für beliebig viele Personen; jede Person erhält dabei automatisch einen eigenen Testlauf (P01, P02 …). Probeläufe lassen das Fallset bearbeitbar und sind in der Auswertung standardmäßig ausgeblendet.</CardDescription></CardHeader>
+      <CardHeader><CardTitle>Neuer Testlauf</CardTitle><CardDescription>Einzelner Code für eine Person oder ein Mehrfach-Code für beliebig viele Personen; jede Person erhält dabei automatisch einen eigenen Testlauf (P01, P02 …).</CardDescription></CardHeader>
       <CardContent>{!sets.length ? <p className="text-sm text-muted-foreground">Zuerst unter „Fallsets“ ein Fallset anlegen.</p> :
         <div className="grid items-end gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto_auto_auto]">
           <Field><FieldLabel>Fallset</FieldLabel><Select value={caseSetId} onValueChange={value => setForm({ ...form, case_set_id: value })}><SelectTrigger aria-label="Fallset"><SelectValue /></SelectTrigger><SelectContent><SelectGroup>{sets.map(item => <SelectItem key={item.id} value={String(item.id)}>{item.name} · {item.positions.length} Fälle</SelectItem>)}</SelectGroup></SelectContent></Select></Field>
           <Field><FieldLabel htmlFor="participant-code">Teilnehmercode</FieldLabel>{form.shared ? <Input id="participant-code" disabled value="automatisch" /> : <Input id="participant-code" value={participantCode} maxLength={20} onChange={e => { setCodeTouched(true); setForm({ ...form, participant_code: e.target.value }) }} />}</Field>
           <Field><FieldLabel>Sprache</FieldLabel><Select value={form.language} onValueChange={value => setForm({ ...form, language: value })}><SelectTrigger aria-label="Sprache"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="de">Deutsch</SelectItem><SelectItem value="en">English</SelectItem></SelectGroup></SelectContent></Select></Field>
           <label className="flex h-8 items-center gap-2 text-sm"><Switch checked={form.shared} onCheckedChange={value => setForm({ ...form, shared: value })} />Mehrfach-Code</label>
-          <label className="flex h-8 items-center gap-2 text-sm"><Switch checked={form.pilot} onCheckedChange={value => setForm({ ...form, pilot: value })} />Probelauf</label>
           <Button disabled={busy || (!form.shared && !/^[A-Za-z0-9_-]{1,20}$/.test(participantCode))} onClick={create}><KeyRound data-icon="inline-start" />Anlegen</Button>
         </div>}
       </CardContent>
@@ -447,7 +446,7 @@ function RunList() {
       <CardHeader><CardTitle>Mehrfach-Codes</CardTitle><CardDescription>Jede Person, die einen dieser Codes eingibt, startet einen eigenen Testlauf. Die Testläufe erscheinen unten in der Liste.</CardDescription></CardHeader>
       <CardContent><Table><TableHeader><TableRow><TableHead>Code</TableHead><TableHead>Fallset</TableHead><TableHead>Sprache</TableHead><TableHead>Teilnahmen</TableHead><TableHead>Status</TableHead><TableHead>Angelegt</TableHead><TableHead /></TableRow></TableHeader>
         <TableBody>{invites.map(item => <TableRow key={item.id}>
-          <TableCell className="py-4 font-mono tracking-wider">{item.access_code}{item.pilot && <Badge variant="outline" className="ml-2 font-sans tracking-normal">Probelauf</Badge>}</TableCell>
+          <TableCell className="py-4 font-mono tracking-wider">{item.access_code}</TableCell>
           <TableCell>{item.case_set_name}</TableCell>
           <TableCell className="uppercase">{item.language}</TableCell>
           <TableCell className="tabular-nums">{item.sessions} gestartet · {item.completed} abgeschlossen</TableCell>
@@ -465,7 +464,7 @@ function RunList() {
       <Table><TableHeader><TableRow><TableHead>Teilnehmer</TableHead><TableHead>Fallset</TableHead><TableHead>Status</TableHead><TableHead>Fortschritt</TableHead><TableHead>Dauer Fälle</TableHead><TableHead>Genauigkeit</TableHead><TableHead>Rückfragen</TableHead><TableHead>Raw TLX</TableHead><TableHead>Angelegt</TableHead><TableHead /></TableRow></TableHeader>
         <TableBody>
           {sessions.map(item => <TableRow key={item.id}>
-            <TableCell className="py-4"><span className="font-medium">{item.participant_code}</span> <span className="text-xs uppercase text-muted-foreground">{item.language}</span>{item.pilot && <Badge variant="outline" className="ml-2">Probelauf</Badge>}{item.invite_id !== null && <p className="text-xs text-muted-foreground">über Mehrfach-Code</p>}</TableCell>
+            <TableCell className="py-4"><span className="font-medium">{item.participant_code}</span> <span className="text-xs uppercase text-muted-foreground">{item.language}</span>{item.invite_id !== null && <p className="text-xs text-muted-foreground">über Mehrfach-Code</p>}</TableCell>
             <TableCell>{item.case_set_name}</TableCell>
             <TableCell><Badge variant={item.status === 'completed' ? 'secondary' : item.status === 'aborted' ? 'destructive' : 'outline'}>{STATUS[item.status]}</Badge></TableCell>
             <TableCell className="tabular-nums">{item.decided} / {item.total}</TableCell>
@@ -503,7 +502,7 @@ function RunDetail({ id }: { id: string }) {
   const back = <Button variant="outline" onClick={() => { window.location.hash = 'study-runs' }}><ArrowLeft data-icon="inline-start" />Alle Testläufe</Button>
   if (!data) return <Page title="Testlauf" description="" actions={back}><ErrorBox error={error} /></Page>
   const { session, entries, questionnaire } = data
-  return <Page title={`Testlauf ${session.participant_code}${session.pilot ? ' (Probelauf)' : ''}`} description={`${session.case_set_name} · ${STATUS[session.status]} · Sprache ${session.language.toUpperCase()} · ${session.order_index !== null ? `Reihenfolge Nr. ${session.order_index + 1} (ausbalanciert)` : 'zufällige Reihenfolge'}`} actions={back}>
+  return <Page title={`Testlauf ${session.participant_code}`} description={`${session.case_set_name} · ${STATUS[session.status]} · Sprache ${session.language.toUpperCase()} · ${session.order_index !== null ? `Reihenfolge Nr. ${session.order_index + 1} (ausbalanciert)` : 'zufällige Reihenfolge'}`} actions={back}>
     <ErrorBox error={error} />
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       <Tile label="Genauigkeit" value={session.cases_finished_at ? percent(session.accuracy) : '–'} hint={`${session.correct} von ${session.scored} mit Referenz`} />
@@ -570,10 +569,9 @@ function GroupTable({ rows }: { rows: [string, Group][] }) {
 function EvaluationSection() {
   const [sets, setSets] = useState<CaseSet[]>([])
   const [caseSet, setCaseSet] = useState('all')
-  const [pilot, setPilot] = useState(false)
   const [data, setData] = useState<{ metrics: Metrics; sessions: Session[] } | null>(null)
   const [error, setError] = useState('')
-  const query = `${caseSet === 'all' ? '' : `case_set_id=${caseSet}&`}include_pilot=${pilot}`
+  const query = caseSet === 'all' ? '' : `case_set_id=${caseSet}`
   useEffect(() => { api<{ items: CaseSet[] }>('case-sets').then(value => setSets(value.items)).catch(e => setError(e.message)) }, [])
   useEffect(() => {
     let active = true
@@ -592,7 +590,6 @@ function EvaluationSection() {
     </>}>
     <div className="flex flex-wrap items-center gap-4 rounded-xl border bg-card px-4 py-3">
       <Select value={caseSet} onValueChange={setCaseSet}><SelectTrigger className="w-72" aria-label="Fallset"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="all">Alle Fallsets</SelectItem>{sets.map(item => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}</SelectGroup></SelectContent></Select>
-      <label className="flex items-center gap-2 text-sm"><Switch checked={pilot} onCheckedChange={setPilot} />Probeläufe einbeziehen</label>
     </div>
     <ErrorBox error={error} />
     {m && (m.decisions === 0 ? <Alert><AlertDescription>Noch keine abgeschlossenen Testläufe für diese Auswahl.</AlertDescription></Alert> : <>
@@ -639,7 +636,7 @@ function EvaluationSection() {
       <Card className="shadow-none"><CardHeader><CardTitle>Je Testlauf</CardTitle></CardHeader><CardContent>
         <Table><TableHeader><TableRow><TableHead>Teilnehmer</TableHead><TableHead>Fallset</TableHead><TableHead className="text-right">Genauigkeit</TableHead><TableHead className="text-right">Dauer Fälle</TableHead><TableHead className="text-right">Rückfragen</TableHead><TableHead className="text-right">Raw TLX</TableHead><TableHead className="text-right">Nutzungsabsicht</TableHead><TableHead /></TableRow></TableHeader>
           <TableBody>{data!.sessions.map(item => <TableRow key={item.id}>
-            <TableCell className="font-medium">{item.participant_code}{item.pilot && <Badge variant="outline" className="ml-2">Probelauf</Badge>}</TableCell><TableCell>{item.case_set_name}</TableCell>
+            <TableCell className="font-medium">{item.participant_code}</TableCell><TableCell>{item.case_set_name}</TableCell>
             <TableCell className="text-right tabular-nums">{ratio(item.correct, item.scored)}</TableCell><TableCell className="text-right tabular-nums">{duration(item.case_seconds)}</TableCell>
             <TableCell className="text-right tabular-nums">{item.chats}</TableCell><TableCell className="text-right tabular-nums">{number(item.raw_tlx)}</TableCell><TableCell className="text-right tabular-nums">{item.usability ?? '–'}</TableCell>
             <TableCell className="text-right"><Button size="sm" variant="ghost" onClick={() => { window.location.hash = `study-runs/${item.id}` }}>Details</Button></TableCell>

@@ -122,7 +122,7 @@ def participant(request: Request, connection: StudyDB):
         raise HTTPException(401, 'not_signed_in')
     session = connection.execute(
         'SELECT s.* FROM study_access_tokens t JOIN study_sessions s ON s.id=t.session_id '
-        'WHERE t.token_hash=%s AND t.expires_at > now()', (token_hash(token),)).fetchone()
+        'WHERE t.token_hash=%s AND t.expires_at > now() AND NOT s.pilot', (token_hash(token),)).fetchone()
     if not session or session['status'] == 'aborted':
         raise HTTPException(401, 'not_signed_in')
     return session
@@ -175,15 +175,15 @@ def redeem(data: Access, request: Request, response: Response, connection: Study
     if attempt['attempts'] > 30:
         raise HTTPException(429, 'too_many_attempts')
     hashed = code_hash(data.code)
-    session = connection.execute('SELECT * FROM study_sessions WHERE access_hash=%s FOR KEY SHARE', (hashed,)).fetchone()
+    session = connection.execute('SELECT * FROM study_sessions WHERE access_hash=%s AND NOT pilot FOR KEY SHARE', (hashed,)).fetchone()
     if not session:
-        invite = connection.execute('SELECT * FROM study_invites WHERE access_hash=%s', (hashed,)).fetchone()
+        invite = connection.execute('SELECT * FROM study_invites WHERE access_hash=%s AND NOT pilot', (hashed,)).fetchone()
         if not invite:
             raise HTTPException(401, 'invalid_code')
         if not invite['active']:
             raise HTTPException(410, 'code_used')
         # A shared code starts a separate test run with the next free participant code for every person.
-        session_id = add_session(connection, invite['case_set_id'], None, invite['language'], invite['pilot'], invite['created_by'], invite['id'])
+        session_id = add_session(connection, invite['case_set_id'], None, invite['language'], invite['created_by'], invite['id'])
         session = connection.execute('SELECT * FROM study_sessions WHERE id=%s', (session_id,)).fetchone()
     if session['status'] in ('completed', 'aborted'):
         raise HTTPException(410, 'code_used')
@@ -471,7 +471,7 @@ def validate_positions(connection, run_id, positions):
 
 
 def case_set_locked(connection, case_set_id):
-    """A case set is frozen once a real (non-pilot) test run exists. Pilot runs keep it editable."""
+    """Freeze case selection once a regular test run exists."""
     return bool(connection.execute("SELECT 1 FROM study_sessions WHERE case_set_id=%s AND NOT pilot AND status <> 'aborted' LIMIT 1",
                                    (case_set_id,)).fetchone())
 
@@ -480,11 +480,9 @@ def case_set_locked(connection, case_set_id):
 def case_sets(connection: StudyDB):
     rows = connection.execute(
         'SELECT c.*, r.name AS run_name, r.model, u.username AS created_by_name, '
-        '(SELECT count(*) FROM study_sessions s WHERE s.case_set_id=c.id) AS sessions, '
-        "(SELECT count(*) FROM study_sessions s WHERE s.case_set_id=c.id AND NOT s.pilot AND s.status <> 'aborted') AS real_sessions "
+        '(SELECT count(*) FROM study_sessions s WHERE s.case_set_id=c.id AND NOT s.pilot) AS sessions, '
+        "EXISTS (SELECT 1 FROM study_sessions s WHERE s.case_set_id=c.id AND NOT s.pilot AND s.status <> 'aborted') AS locked "
         'FROM study_case_sets c JOIN classification_runs r ON r.id=c.run_id JOIN app_users u ON u.id=c.created_by ORDER BY c.created_at DESC').fetchall()
-    for row in rows:
-        row['locked'] = row['real_sessions'] > 0
     return {'items': rows}
 
 
@@ -504,9 +502,9 @@ def update_case_set(case_set_id: int, data: CaseSet, connection: StudyDB):
     if not current:
         raise HTTPException(404, 'Fallset nicht gefunden.')
     if case_set_locked(connection, case_set_id):
-        raise HTTPException(409, 'Für dieses Fallset gibt es bereits echte Testläufe. Bitte eine Kopie anlegen und diese anpassen.')
+        raise HTTPException(409, 'Für dieses Fallset gibt es bereits Testläufe. Bitte eine Kopie anlegen und diese anpassen.')
     if data.run_id != current['run_id'] and connection.execute('SELECT 1 FROM study_sessions WHERE case_set_id=%s', (case_set_id,)).fetchone():
-        raise HTTPException(409, 'Der Lauf kann nach den ersten Probeläufen nicht mehr gewechselt werden. Bitte ein neues Fallset anlegen.')
+        raise HTTPException(409, 'Der Lauf kann nach dem Anlegen von Testläufen nicht mehr gewechselt werden. Bitte ein neues Fallset anlegen.')
     validate_positions(connection, data.run_id, data.positions)
     return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, difficulty=%s, order_mode=%s, updated_at=now() WHERE id=%s RETURNING *',
                               (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
@@ -553,39 +551,37 @@ class NewSession(BaseModel):
     case_set_id: int
     participant_code: str = Field(pattern=r'^[A-Za-z0-9_-]{1,20}$')
     language: Literal['de', 'en'] = 'de'
-    pilot: bool = False
 
 
-def next_participant_code(connection, case_set_id, pilot):
-    prefix = 'T' if pilot else 'P'
-    numbers = [int(match.group(1)) for row in connection.execute('SELECT participant_code FROM study_sessions WHERE case_set_id=%s AND pilot=%s',
-                                                                  (case_set_id, pilot)).fetchall()
-               if (match := re.fullmatch(prefix + r'(\d+)', row['participant_code'], re.IGNORECASE))]
-    return f'{prefix}{(max(numbers) if numbers else 0) + 1:02d}'
+def next_participant_code(connection, case_set_id):
+    numbers = [int(match.group(1)) for row in connection.execute('SELECT participant_code FROM study_sessions WHERE case_set_id=%s AND NOT pilot',
+                                                                  (case_set_id,)).fetchall()
+               if (match := re.fullmatch(r'P(\d+)', row['participant_code'], re.IGNORECASE))]
+    return f'P{(max(numbers) if numbers else 0) + 1:02d}'
 
 
-def add_session(connection, case_set_id, participant_code, language, pilot, created_by, invite_id=None):
+def add_session(connection, case_set_id, participant_code, language, created_by, invite_id=None):
     """Create a test run with its own random case order. Returns the id; the access code is set separately."""
     case_set = connection.execute('SELECT * FROM study_case_sets WHERE id=%s FOR UPDATE', (case_set_id,)).fetchone()
     if not case_set:
         raise HTTPException(404, 'Fallset nicht gefunden.')
-    participant_code = participant_code or next_participant_code(connection, case_set_id, pilot)
-    if not pilot and connection.execute(
+    participant_code = participant_code or next_participant_code(connection, case_set_id)
+    if connection.execute(
             "SELECT 1 FROM study_sessions WHERE case_set_id=%s AND lower(participant_code)=lower(%s) AND NOT pilot AND status <> 'aborted'",
             (case_set_id, participant_code)).fetchone():
         raise HTTPException(409, 'Dieser Teilnehmercode ist für das Fallset bereits vergeben.')
     order_index = None
     if case_set['order_mode'] == 'balanced':
-        existing = connection.execute('SELECT count(*) AS n FROM study_sessions WHERE case_set_id=%s AND pilot=%s', (case_set_id, pilot)).fetchone()['n']
+        existing = connection.execute('SELECT count(*) AS n FROM study_sessions WHERE case_set_id=%s AND NOT pilot', (case_set_id,)).fetchone()['n']
         order, order_index = balanced_order(list(case_set['positions']), participant_code, existing)
     else:
         order = list(case_set['positions'])
         secrets.SystemRandom().shuffle(order)
     session_id = uuid.uuid4()
     # Test runs started from a shared code get an unusable random hash; they are reached via their cookie only.
-    connection.execute('INSERT INTO study_sessions(id,case_set_id,run_id,participant_code,access_hash,language,pilot,case_order,order_index,created_by,invite_id) '
-                       'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-                       (session_id, case_set['id'], case_set['run_id'], participant_code, 'unused:' + secrets.token_hex(24), language, pilot,
+    connection.execute('INSERT INTO study_sessions(id,case_set_id,run_id,participant_code,access_hash,language,case_order,order_index,created_by,invite_id) '
+                       'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                       (session_id, case_set['id'], case_set['run_id'], participant_code, 'unused:' + secrets.token_hex(24), language,
                         order, order_index, created_by, invite_id))
     with connection.cursor() as cursor:
         cursor.executemany('INSERT INTO study_entries(session_id,position,rank) VALUES (%s,%s,%s)',
@@ -596,7 +592,7 @@ def add_session(connection, case_set_id, participant_code, language, pilot, crea
 
 @app.post('/api/study/admin/sessions', status_code=201, dependencies=[Depends(origin_check)])
 def create_session(data: NewSession, connection: StudyDB, user=Depends(admin_user)):
-    session_id = add_session(connection, data.case_set_id, data.participant_code, data.language, data.pilot, user['id'])
+    session_id = add_session(connection, data.case_set_id, data.participant_code, data.language, user['id'])
     code, hashed = new_access_code(connection)
     connection.execute('UPDATE study_sessions SET access_hash=%s, access_code=%s WHERE id=%s', (hashed, code, session_id))
     return {'id': session_id, 'access_code': code}
@@ -604,7 +600,7 @@ def create_session(data: NewSession, connection: StudyDB, user=Depends(admin_use
 
 @app.post('/api/study/admin/sessions/{session_id}/code', dependencies=[Depends(origin_check), Depends(admin_user)])
 def regenerate_code(session_id: uuid.UUID, connection: StudyDB):
-    session = connection.execute('SELECT * FROM study_sessions WHERE id=%s FOR UPDATE', (session_id,)).fetchone()
+    session = connection.execute('SELECT * FROM study_sessions WHERE id=%s AND NOT pilot FOR UPDATE', (session_id,)).fetchone()
     if not session:
         raise HTTPException(404, 'Testlauf nicht gefunden.')
     if session['status'] in ('completed', 'aborted'):
@@ -640,16 +636,15 @@ class NewInvite(BaseModel):
     model_config = ConfigDict(extra='forbid')
     case_set_id: int
     language: Literal['de', 'en'] = 'de'
-    pilot: bool = False
 
 
 @app.get('/api/study/admin/invites', dependencies=[Depends(admin_user)])
 def invites(connection: StudyDB):
     return {'items': connection.execute(
-        'SELECT i.id, i.case_set_id, c.name AS case_set_name, i.access_code, i.language, i.pilot, i.active, i.created_at, u.username AS created_by_name, '
+        'SELECT i.id, i.case_set_id, c.name AS case_set_name, i.access_code, i.language, i.active, i.created_at, u.username AS created_by_name, '
         '(SELECT count(*) FROM study_sessions s WHERE s.invite_id=i.id) AS sessions, '
         "(SELECT count(*) FROM study_sessions s WHERE s.invite_id=i.id AND s.status='completed') AS completed "
-        'FROM study_invites i JOIN study_case_sets c ON c.id=i.case_set_id JOIN app_users u ON u.id=i.created_by ORDER BY i.created_at DESC').fetchall()}
+        'FROM study_invites i JOIN study_case_sets c ON c.id=i.case_set_id JOIN app_users u ON u.id=i.created_by WHERE NOT i.pilot ORDER BY i.created_at DESC').fetchall()}
 
 
 @app.post('/api/study/admin/invites', status_code=201, dependencies=[Depends(origin_check)])
@@ -657,8 +652,8 @@ def create_invite(data: NewInvite, connection: StudyDB, user=Depends(admin_user)
     if not connection.execute('SELECT 1 FROM study_case_sets WHERE id=%s', (data.case_set_id,)).fetchone():
         raise HTTPException(404, 'Fallset nicht gefunden.')
     code, hashed = new_access_code(connection)
-    row = connection.execute('INSERT INTO study_invites(case_set_id,access_hash,access_code,language,pilot,created_by) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id',
-                             (data.case_set_id, hashed, code, data.language, data.pilot, user['id'])).fetchone()
+    row = connection.execute('INSERT INTO study_invites(case_set_id,access_hash,access_code,language,created_by) VALUES (%s,%s,%s,%s,%s) RETURNING id',
+                             (data.case_set_id, hashed, code, data.language, user['id'])).fetchone()
     return {'id': row['id'], 'access_code': code}
 
 
@@ -728,7 +723,7 @@ def session_rows(connection, where='TRUE', params=()):
 
 @app.get('/api/study/admin/sessions', dependencies=[Depends(admin_user)])
 def sessions(connection: StudyDB):
-    return {'items': session_rows(connection)}
+    return {'items': session_rows(connection, 'NOT s.pilot')}
 
 
 @app.get('/api/study/admin/sessions/{session_id}', dependencies=[Depends(admin_user)])
@@ -741,10 +736,8 @@ def session_detail(session_id: uuid.UUID, connection: StudyDB):
     return {'session': rows[0], 'entries': entry_rows(connection, 's.id=%s', (session_id,)), 'questionnaire': questionnaire_row, 'events': events}
 
 
-def evaluation_filter(case_set_id, include_pilot):
-    where, params = "s.status IN ('questionnaire', 'completed')", []
-    if not include_pilot:
-        where += ' AND NOT s.pilot'
+def evaluation_filter(case_set_id):
+    where, params = "s.status IN ('questionnaire', 'completed') AND NOT s.pilot", []
     if case_set_id is not None:
         where += ' AND s.case_set_id=%s'
         params.append(case_set_id)
@@ -752,8 +745,8 @@ def evaluation_filter(case_set_id, include_pilot):
 
 
 @app.get('/api/study/admin/evaluation', dependencies=[Depends(admin_user)])
-def evaluation(connection: StudyDB, case_set_id: int | None = None, include_pilot: bool = False):
-    where, params = evaluation_filter(case_set_id, include_pilot)
+def evaluation(connection: StudyDB, case_set_id: int | None = None):
+    where, params = evaluation_filter(case_set_id)
     entries = entry_rows(connection, where, params)
     questionnaires = connection.execute(f'SELECT q.* FROM study_questionnaires q JOIN study_sessions s ON s.id=q.session_id WHERE {where}', params).fetchall()
     return {'metrics': study_evaluation.evaluate(entries, questionnaires), 'sessions': session_rows(connection, where, params)}
@@ -779,8 +772,8 @@ def csv_response(columns, rows, filename):
 
 @app.get('/api/study/admin/export', dependencies=[Depends(admin_user)])
 def export(connection: StudyDB, kind: Literal['json', 'entries', 'questionnaires'] = 'json', case_set_id: int | None = None,
-           include_pilot: bool = False, all_sessions: Annotated[bool, Query()] = False):
-    where, params = ('TRUE', ()) if all_sessions else evaluation_filter(case_set_id, include_pilot)
+           all_sessions: Annotated[bool, Query()] = False):
+    where, params = ('TRUE', ()) if all_sessions else evaluation_filter(case_set_id)
     entries = entry_rows(connection, where, params)
     questionnaires = connection.execute(
         f'SELECT q.*, s.participant_code, s.pilot, s.case_set_id FROM study_questionnaires q JOIN study_sessions s ON s.id=q.session_id WHERE {where}',

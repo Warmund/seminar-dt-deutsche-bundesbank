@@ -73,16 +73,14 @@ def test_full_study_flow(study):
     assert admin.get('/api/study/admin/runs').json()['items'][0]['done'] == 6
     candidates = admin.get(f'/api/study/admin/runs/{study.run_id}/candidates').json()['items']
     assert len(candidates) == 6 and candidates[1]['correct'] is False
-    body = {'name': 'Pilot', 'run_id': str(study.run_id), 'positions': [0, 1, 2], 'threshold': 0.8}
+    body = {'name': 'Studie', 'run_id': str(study.run_id), 'positions': [0, 1, 2], 'threshold': 0.8}
     assert admin.post('/api/study/admin/case-sets', json={**body, 'positions': [0, 0]}).status_code == 422
     assert admin.post('/api/study/admin/case-sets', json={**body, 'positions': [0, 9]}).status_code == 422
     case_set = admin.post('/api/study/admin/case-sets', json=body).json()
     updated = admin.put(f"/api/study/admin/case-sets/{case_set['id']}", json={**body, 'name': 'Hauptstudie', 'positions': [0, 1, 2, 3]})
     assert updated.status_code == 200 and updated.json()['positions'] == [0, 1, 2, 3]
 
-    # Pilot runs keep the case set editable; real runs freeze it.
-    pilot = admin.post('/api/study/admin/sessions', json={'case_set_id': case_set['id'], 'participant_code': 'P01', 'pilot': True}).json()
-    assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}", json={**body, 'positions': [0, 1, 2, 3]}).status_code == 200
+    # Test runs freeze the case selection.
     created = admin.post('/api/study/admin/sessions', json={'case_set_id': case_set['id'], 'participant_code': 'P01', 'language': 'en'})
     assert created.status_code == 201
     session_id, code = created.json()['id'], created.json()['access_code']
@@ -169,7 +167,7 @@ def test_full_study_flow(study):
     assert person.get('/api/study/me').json()['status'] == 'completed'
     assert person.post('/api/study/access', json={'code': code}).status_code == 410
 
-    # Dashboard: pilot runs are excluded unless requested.
+    # Dashboard includes the finished test run.
     evaluation = admin.get('/api/study/admin/evaluation').json()
     metrics = evaluation['metrics']
     assert metrics['sessions'] == 1 and metrics['decisions'] == 4
@@ -182,7 +180,6 @@ def test_full_study_flow(study):
     assert cells[('ai_wrong', 'easy')]['outcomes']['detected'] == 1 and cells[('ai_wrong', 'easy')]['human_accuracy'] == 1
     assert cells[('ai_wrong', 'hard')]['outcomes']['adopted'] == 1 and cells[('ai_wrong', 'hard')]['human_accuracy'] == 0
     assert metrics['unassigned'] == 0
-    assert admin.get('/api/study/admin/evaluation', params={'include_pilot': True}).json()['metrics']['sessions'] == 1  # pilot not finished
     detail = admin.get(f'/api/study/admin/sessions/{session_id}').json()
     assert detail['session']['accuracy'] == 0.75 and detail['questionnaire']['usability'] == 4
     assert next(e for e in detail['entries'] if e['position'] == 0)['changes'] == 1
@@ -191,17 +188,18 @@ def test_full_study_flow(study):
     assert entries_csv.headers['content-type'].startswith('text/csv') and 'participant_code' in entries_csv.text and entries_csv.text.count('\n') == 5
     assert 'ai_wrong_hard' in entries_csv.text
     assert 'tlx_mental' in admin.get('/api/study/admin/export', params={'kind': 'questionnaires'}).text
-    assert len(admin.get('/api/study/admin/export', params={'all_sessions': True}).json()['sessions']) == 2
+    assert len(admin.get('/api/study/admin/export', params={'all_sessions': True}).json()['sessions']) == 1
 
     # Aborting invalidates the participant's access; deleting removes all data of a test run.
+    extra = admin.post('/api/study/admin/sessions', json={'case_set_id': case_set['id'], 'participant_code': 'P99'}).json()
     person2 = TestClient(main.app, headers=ORIGIN)
-    regenerated = admin.post(f"/api/study/admin/sessions/{pilot['id']}/code").json()['access_code']
-    assert person2.post('/api/study/access', json={'code': pilot['access_code']}).status_code == 401
+    regenerated = admin.post(f"/api/study/admin/sessions/{extra['id']}/code").json()['access_code']
+    assert person2.post('/api/study/access', json={'code': extra['access_code']}).status_code == 401
     assert person2.post('/api/study/access', json={'code': regenerated}).status_code == 200
-    assert admin.post(f"/api/study/admin/sessions/{pilot['id']}/abort").status_code == 200
+    assert admin.post(f"/api/study/admin/sessions/{extra['id']}/abort").status_code == 200
     assert person2.get('/api/study/me').status_code == 401
     assert person2.post('/api/study/access', json={'code': regenerated}).status_code == 410
-    assert admin.delete(f"/api/study/admin/sessions/{pilot['id']}").status_code == 200
+    assert admin.delete(f"/api/study/admin/sessions/{extra['id']}").status_code == 200
     assert len(admin.get('/api/study/admin/sessions').json()['items']) == 1
 
     # A classification run used by the study cannot be deleted.
@@ -264,6 +262,36 @@ def test_full_study_flow(study):
         for table in ('study_entries', 'study_events', 'study_questionnaires', 'study_access_tokens'):
             assert not c.execute(f'SELECT 1 FROM {table} WHERE session_id=ANY(%s::uuid[]) LIMIT 1', (deleted_sessions,)).fetchone()
         assert c.execute('SELECT count(*) AS n FROM classification_run_items WHERE run_id=%s', (study.run_id,)).fetchone()['n'] == 7
+
+
+def test_historical_pilot_runs_are_inactive(study):
+    admin = TestClient(main.app, headers=ORIGIN)
+    person = TestClient(main.app, headers=ORIGIN)
+    case_set_id = admin.post('/api/study/admin/case-sets', json={
+        'name': 'Historisch', 'run_id': str(study.run_id), 'positions': [0],
+    }).json()['id']
+    payload = {'case_set_id': case_set_id, 'participant_code': 'P01'}
+    assert admin.post('/api/study/admin/sessions', json={**payload, 'pilot': True}).status_code == 422
+    assert admin.post('/api/study/admin/invites', json={'case_set_id': case_set_id, 'pilot': True}).status_code == 422
+    session = admin.post('/api/study/admin/sessions', json=payload).json()
+    invite = admin.post('/api/study/admin/invites', json={'case_set_id': case_set_id}).json()
+    assert person.post('/api/study/access', json={'code': session['access_code']}).status_code == 200
+    assert person.post('/api/study/me/start').status_code == 200
+    assert person.post('/api/study/me/cases/1/decision', json={'final_code': 'G', 'certainty': 4, 'rationale': 'Quellen geprüft'}).status_code == 200
+    assert person.post('/api/study/me/finish-cases').status_code == 200
+    with study.db() as c:
+        c.execute('UPDATE study_sessions SET pilot=true WHERE id=%s', (session['id'],))
+        c.execute('UPDATE study_invites SET pilot=true WHERE id=%s', (invite['id'],))
+    assert person.get('/api/study/me').status_code == 401
+    for code in (session['access_code'], invite['access_code']):
+        assert person.post('/api/study/access', json={'code': code}).status_code == 401
+    assert admin.get('/api/study/admin/sessions').json()['items'] == []
+    assert admin.get('/api/study/admin/invites').json()['items'] == []
+    assert admin.get('/api/study/admin/evaluation', params={'include_pilot': True}).json()['metrics']['sessions'] == 0
+    archived, = admin.get('/api/study/admin/export', params={'all_sessions': True}).json()['sessions']
+    assert archived['id'] == session['id'] and archived['pilot']
+    assert admin.get('/api/study/admin/case-sets').json()['items'][0]['sessions'] == 0
+    assert admin.post('/api/study/admin/sessions', json=payload).status_code == 201
 
 
 def test_study_tables_are_created_on_first_use():
