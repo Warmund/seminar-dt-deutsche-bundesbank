@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ImageLoadingBar } from '@/components/image-loading-bar'
+import { StudySourceText } from '@/components/study-source-text'
 import { Markdown } from '@/components/markdown'
 import { Progress } from '@/components/ui/progress'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -313,7 +314,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
             <Tabs defaultValue="texts" key={rank}>
               <TabsList className="w-full"><TabsTrigger value="texts">{t.texts}</TabsTrigger><TabsTrigger value="images">{t.images}</TabsTrigger><TabsTrigger value="tags">{t.tags}</TabsTrigger>{Object.keys(data.clues).length > 0 && <TabsTrigger value="clues">{t.clues}</TabsTrigger>}</TabsList>
               <TabsContent value="texts" className="max-h-[65vh] overflow-y-auto pr-2">
-                {Object.entries(data.texts).map(([source, text]) => <section key={source} className="border-b py-5 last:border-0"><h3 className="font-medium">{source}</h3><p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-muted-foreground">{text}</p></section>)}
+                {Object.entries(data.texts).map(([source, text]) => <StudySourceText key={source} source={source} text={text} />)}
                 {!Object.keys(data.texts).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
               </TabsContent>
               <TabsContent value="images" className="max-h-[70vh] overflow-y-auto pr-2">
