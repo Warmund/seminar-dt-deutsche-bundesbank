@@ -130,6 +130,8 @@ def participant(request: Request, connection: StudyDB):
 
 def locked_session(connection, session, allowed=('running',)):
     row = connection.execute('SELECT * FROM study_sessions WHERE id=%s FOR UPDATE', (session['id'],)).fetchone()
+    if not row:
+        raise HTTPException(401, 'not_signed_in')
     if row['status'] not in allowed:
         raise HTTPException(409, 'not_started' if row['status'] == 'created' else 'locked')
     return row
@@ -173,7 +175,7 @@ def redeem(data: Access, request: Request, response: Response, connection: Study
     if attempt['attempts'] > 30:
         raise HTTPException(429, 'too_many_attempts')
     hashed = code_hash(data.code)
-    session = connection.execute('SELECT * FROM study_sessions WHERE access_hash=%s', (hashed,)).fetchone()
+    session = connection.execute('SELECT * FROM study_sessions WHERE access_hash=%s FOR KEY SHARE', (hashed,)).fetchone()
     if not session:
         invite = connection.execute('SELECT * FROM study_invites WHERE access_hash=%s', (hashed,)).fetchone()
         if not invite:
@@ -534,11 +536,11 @@ def copy_case_set(case_set_id: int, connection: StudyDB, user=Depends(admin_user
 
 @app.delete('/api/study/admin/case-sets/{case_set_id}', dependencies=[Depends(origin_check), Depends(admin_user)])
 def delete_case_set(case_set_id: int, connection: StudyDB):
-    if connection.execute('SELECT 1 FROM study_sessions WHERE case_set_id=%s UNION ALL SELECT 1 FROM study_invites WHERE case_set_id=%s',
-                          (case_set_id, case_set_id)).fetchone():
-        raise HTTPException(409, 'Zu diesem Fallset gibt es Testläufe oder Mehrfach-Codes. Bitte diese zuerst löschen.')
-    if not connection.execute('DELETE FROM study_case_sets WHERE id=%s RETURNING id', (case_set_id,)).fetchone():
+    if not connection.execute('SELECT id FROM study_case_sets WHERE id=%s FOR UPDATE', (case_set_id,)).fetchone():
         raise HTTPException(404, 'Fallset nicht gefunden.')
+    connection.execute('DELETE FROM study_sessions WHERE case_set_id=%s', (case_set_id,))
+    connection.execute('DELETE FROM study_invites WHERE case_set_id=%s', (case_set_id,))
+    connection.execute('DELETE FROM study_case_sets WHERE id=%s', (case_set_id,))
     return {'ok': True}
 
 
