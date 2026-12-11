@@ -105,7 +105,11 @@ def test_full_study_flow(study):
     me = person.get('/api/study/me').json()
     assert me['status'] == 'created' and me['cases'] == [] and me['total'] == 4
     assert person.get('/api/study/me/cases/1').status_code == 409
-    assert person.post('/api/study/me/start').status_code == 200
+    assert person.post('/api/study/me/start').status_code == 422
+    assert person.post('/api/study/me/start', json={'consent': False}).status_code == 422
+    assert person.get('/api/study/me').json()['status'] == 'created'
+    assert person.post('/api/study/me/start', json={'consent': True}).status_code == 200
+    assert person.post('/api/study/me/start', json={'consent': True}).status_code == 200
     me = person.get('/api/study/me').json()
     assert me['status'] == 'running' and [c['rank'] for c in me['cases']] == [1, 2, 3, 4]
 
@@ -207,6 +211,8 @@ def test_full_study_flow(study):
         assert c.execute('SELECT questionnaire_draft FROM study_sessions WHERE id=%s', (session_id,)).fetchone()['questionnaire_draft'] == {}
     assert next(e for e in detail['entries'] if e['position'] == 0)['changes'] == 1
     assert [e['action'] for e in detail['events']][:3] == ['created', 'access', 'start']
+    started, = [e for e in detail['events'] if e['action'] == 'start']
+    assert started['data'] == {'consent': True, 'consent_version': '2026-12-09'}
     entries_csv = admin.get('/api/study/admin/export', params={'kind': 'entries'})
     assert entries_csv.headers['content-type'].startswith('text/csv') and 'participant_code' in entries_csv.text and entries_csv.text.count('\n') == 5
     assert 'ai_wrong_hard' in entries_csv.text
@@ -242,7 +248,7 @@ def test_full_study_flow(study):
     assert second.post('/api/study/access', json={'code': shared.lower()}).status_code == 200
     codes = [first.get('/api/study/me').json()['participant_code'], second.get('/api/study/me').json()['participant_code']]
     assert codes == ['P02', 'P03']
-    assert first.post('/api/study/me/start').status_code == 200 and second.get('/api/study/me').json()['status'] == 'created'
+    assert first.post('/api/study/me/start', json={'consent': True}).status_code == 200 and second.get('/api/study/me').json()['status'] == 'created'
     listed = admin.get('/api/study/admin/invites').json()['items'][0]
     assert listed['access_code'] == shared and listed['sessions'] == 2 and listed['active'] is True
     assert admin.post(f"/api/study/admin/invites/{listed['id']}/active", json={'active': False}).status_code == 200
@@ -261,7 +267,7 @@ def test_full_study_flow(study):
     for _ in range(5):
         client = TestClient(main.app, headers=ORIGIN)
         client.post('/api/study/access', json={'code': shared_rotation})
-        client.post('/api/study/me/start')
+        client.post('/api/study/me/start', json={'consent': True})
         orders.append([client.get(f'/api/study/me/cases/{rank}').json()['name'] for rank in range(1, 5)])
     expected = [[f'Firma {[0, 1, 2, 3][i]}' for i in row] for row in study_api.williams(4)]
     assert orders[:4] == expected and orders[4] == expected[0]
@@ -300,7 +306,7 @@ def test_historical_pilot_runs_are_inactive(study):
     session = admin.post('/api/study/admin/sessions', json=payload).json()
     invite = admin.post('/api/study/admin/invites', json={'case_set_id': case_set_id}).json()
     assert person.post('/api/study/access', json={'code': session['access_code']}).status_code == 200
-    assert person.post('/api/study/me/start').status_code == 200
+    assert person.post('/api/study/me/start', json={'consent': True}).status_code == 200
     assert person.post('/api/study/me/cases/1/decision', json={'final_code': 'G', 'certainty': 4, 'rationale': 'Quellen geprüft'}).status_code == 200
     assert person.post('/api/study/me/finish-cases').status_code == 200
     with study.db() as c:

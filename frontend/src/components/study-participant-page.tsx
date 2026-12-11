@@ -4,6 +4,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -80,7 +81,7 @@ export function StudyParticipantPage() {
   if (loading) return <main className="flex min-h-svh items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="size-8 animate-spin text-muted-foreground" /><span className="sr-only">{t.loading}</span></main>
   if (!me) return <CodeForm language={language} initialError={error} onDone={refresh} message={message} />
   const side = <Badge variant="outline">{t.participant}: {me.participant_code}</Badge>
-  if (me.status === 'created') return <Shell language={language} side={side}><Intro language={language} onStart={async () => { await call('me/start', 'POST'); await refresh() }} message={message} /></Shell>
+  if (me.status === 'created') return <Shell language={language} side={side}><Intro language={language} total={me.total} onStart={async () => { await call('me/start', 'POST', { consent: true }); await refresh() }} message={message} /></Shell>
   if (me.status === 'running') return <Shell language={language} side={side}><Cases me={me} language={language} onChanged={refresh} message={message} /></Shell>
   if (me.status === 'questionnaire') return <Shell language={language} side={side}><QuestionnaireForm initial={me.questionnaire_draft} language={language} onDone={refresh} message={message} /></Shell>
   return <Shell language={language} side={side}><Card className="mx-auto mt-12 max-w-xl"><CardHeader><CardTitle role="heading" aria-level={1}>{t.doneTitle}</CardTitle><CardDescription>{t.doneText}</CardDescription></CardHeader></Card></Shell>
@@ -112,16 +113,41 @@ function CodeForm({ language, initialError, onDone, message }: { language: Langu
   </div>
 }
 
-function Intro({ language, onStart, message }: { language: Language; onStart: () => Promise<void>; message: (e: unknown) => string }) {
+function Intro({ language, total, onStart, message }: {
+  language: Language; total: number; onStart: () => Promise<void>; message: (e: unknown) => string
+}) {
+  const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const intro = INTRO[language]
-  return <Card className="mx-auto mt-8 max-w-2xl">
+
+  async function start() {
+    if (!consent || busy) return
+    setBusy(true)
+    setError('')
+    try { await onStart() } catch (e) { setError(message(e)) } finally { setBusy(false) }
+  }
+
+  return <Card className="mx-auto mt-8 max-w-3xl">
     <CardHeader><CardTitle role="heading" aria-level={1} className="text-xl">{intro.title}</CardTitle></CardHeader>
-    <CardContent className="flex flex-col gap-4">
-      {intro.paragraphs.map(text => <p key={text} className="text-sm leading-relaxed">{text}</p>)}
+    <CardContent className="flex flex-col gap-5 text-sm leading-relaxed">
+      <section><h2 className="mb-1 font-semibold">{intro.purposeHeading}</h2><p>{intro.purpose}</p></section>
+      <section>
+        <h2 className="mb-1 font-semibold">{intro.flowHeading}</h2>
+        <ol className="list-decimal space-y-1 pl-5">{intro.flow(total).map(text => <li key={text}>{text}</li>)}</ol>
+      </section>
+      <section>
+        <h2 className="mb-1 font-semibold">{intro.guideHeading}</h2>
+        <ul className="list-disc space-y-1 pl-5">{intro.guide.map(text => <li key={text}>{text}</li>)}</ul>
+      </section>
+      <section><h2 className="mb-1 font-semibold">{intro.privacyHeading}</h2><p>{intro.privacy}</p></section>
+      <section><h2 className="mb-1 font-semibold">{intro.voluntaryHeading}</h2><p>{intro.voluntary}</p></section>
+      <Field orientation="horizontal">
+        <Checkbox id="study-consent" checked={consent} disabled={busy} onCheckedChange={value => setConsent(value === true)} />
+        <FieldLabel htmlFor="study-consent">{intro.consent}</FieldLabel>
+      </Field>
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      <Button className="self-start" size="lg" disabled={busy} onClick={async () => { setBusy(true); setError(''); try { await onStart() } catch (e) { setError(message(e)) } finally { setBusy(false) } }}>{TEXT[language].start}<ArrowRight data-icon="inline-end" aria-hidden="true" /></Button>
+      <Button className="self-start" size="lg" disabled={!consent || busy} onClick={start}>{TEXT[language].start}<ArrowRight data-icon="inline-end" aria-hidden="true" /></Button>
     </CardContent>
   </Card>
 }
@@ -183,7 +209,8 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   const savedMode = saved?.final_code ? (saved.final_code === data?.ai.code ? 'confirm' : 'correct') : ''
   const dirty = !!data && (mode !== savedMode || finalCode !== (saved?.final_code ?? '') || certainty !== saved?.certainty || rationale.trim() !== (saved?.rationale ?? ''))
   const complete = !!finalCode && !!certainty && !!rationale.trim()
-  const open = me.cases.filter(item => !item.decided).length
+  const missing = me.cases.filter(item => !item.decided)
+  const open = missing.length
 
   function go(target: number | 'finish') {
     if (dirty) { setPending(target); return }
@@ -220,6 +247,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   }
 
   async function finish() {
+    if (open > 0) return
     setBusy(true)
     setError('')
     try { await call('me/finish-cases', 'POST'); setFinishOpen(false); await onChanged() } catch (e) { setFinishOpen(false); setError(message(e)) } finally { setBusy(false) }
@@ -235,7 +263,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" disabled={rank <= 1} onClick={() => go(rank - 1)}><ChevronLeft data-icon="inline-start" />{t.previous}</Button>
         <Button variant="outline" disabled={rank >= total} onClick={() => go(rank + 1)}>{t.next}<ChevronRight data-icon="inline-end" /></Button>
-        <Button disabled={open > 0 || busy} onClick={() => go('finish')}><Check data-icon="inline-start" />{t.finish}</Button>
+        <Button disabled={busy} onClick={() => open > 0 ? setFinishOpen(true) : go('finish')}><Check data-icon="inline-start" />{open > 0 ? t.reviewProgress : t.finish}</Button>
       </div>
     </div>
     <nav aria-label={t.cases} className="flex flex-wrap items-center gap-2">
@@ -331,8 +359,14 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
     </Dialog>
     <Dialog open={finishOpen} onOpenChange={setFinishOpen}>
       <DialogContent>
-        <DialogHeader><DialogTitle>{t.finishTitle}</DialogTitle><DialogDescription>{t.finishText}</DialogDescription></DialogHeader>
-        <DialogFooter><Button variant="outline" onClick={() => setFinishOpen(false)}>{t.cancel}</Button><Button disabled={busy} onClick={finish}>{t.finish}</Button></DialogFooter>
+        <DialogHeader><DialogTitle>{t.finishTitle}</DialogTitle><DialogDescription>{t.finishProgress(total - open, total)} {open === 0 && t.finishText}</DialogDescription></DialogHeader>
+        {open > 0 && <div className="text-sm">
+          <p>{t.finishMissing}</p>
+          <ul className="mt-1 max-h-48 list-disc overflow-y-auto pl-5">
+            {missing.map(item => <li key={item.rank}>{item.rank}. {item.name}</li>)}
+          </ul>
+        </div>}
+        <DialogFooter><Button variant="outline" onClick={() => setFinishOpen(false)}>{t.backToCases}</Button><Button disabled={open > 0 || busy} onClick={finish}>{t.finish}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>
