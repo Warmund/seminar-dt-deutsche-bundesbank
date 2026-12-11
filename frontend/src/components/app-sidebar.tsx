@@ -38,7 +38,7 @@ export function AppSidebar({ username, isAdmin, page, onLogout, ...props }: Reac
         </SidebarMenu></SidebarGroupContent></SidebarGroup>
         {isAdmin && <SidebarGroup><SidebarGroupLabel>Nutzerstudie</SidebarGroupLabel><SidebarGroupContent><SidebarMenu>
           <SidebarMenuItem><SidebarMenuButton asChild isActive={page === 'study-sets'}><a href="#study-sets"><ListChecksIcon /><span>Fallsets</span></a></SidebarMenuButton></SidebarMenuItem>
-          <SidebarMenuItem><SidebarMenuButton asChild isActive={page === 'study-runs'}><a href="#study-runs"><UsersIcon /><span>Testläufe</span></a></SidebarMenuButton></SidebarMenuItem>
+          <SidebarMenuItem><SidebarMenuButton asChild isActive={page === 'study-runs'}><a href="#study-runs"><UsersIcon /><span>Studiensitzungen</span></a></SidebarMenuButton></SidebarMenuItem>
           <SidebarMenuItem><SidebarMenuButton asChild isActive={page === 'study-evaluation'}><a href="#study-evaluation"><ChartNoAxesCombinedIcon /><span>Auswertung</span></a></SidebarMenuButton></SidebarMenuItem>
         </SidebarMenu></SidebarGroupContent></SidebarGroup>}
       </SidebarContent>

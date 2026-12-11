@@ -9,7 +9,7 @@ Diese Anleitung beschreibt den Ablauf einer Sitzung im Prototyp. Technische Deta
 
 ## Pro Sitzung
 
-1. Unter **Testläufe** entweder einen einzelnen Testlauf anlegen (Fallset, Teilnehmercode wird automatisch hochgezählt, Sprache) oder einmalig einen **Mehrfach-Code** für alle Sitzungen. Beim Mehrfach-Code erhält jede Person automatisch einen eigenen Testlauf (P01, P02 …). Code und Link `…/#study` lassen sich in der Übersicht jederzeit über „Code & Link“ anzeigen und kopieren.
+1. Unter **Studiensitzungen** entweder einen einzelnen Testlauf anlegen (Fallset, Teilnehmercode wird automatisch hochgezählt, Sprache) oder einmalig einen **Mehrfach-Code** für alle Sitzungen. Beim Mehrfach-Code erhält jede Person automatisch einen eigenen Testlauf (P01, P02 …). Code und Link `…/#study` lassen sich in der Übersicht jederzeit über „Code & Link“ anzeigen und kopieren.
 2. Der teilnehmenden Person Link und Code geben. Sie gibt den Code ein, liest den Einführungstext und klickt „Test starten“. Ab dann läuft die Zeitmessung im Hintergrund; ein Timer ist nicht sichtbar.
 3. Während der Sitzung zeigt die Liste der Testläufe den Fortschritt (aktualisiert sich alle 15 Sekunden).
 4. Nach „Fälle abschließen“ folgt der Fragebogen. Danach erscheint „Vielen Dank“ und der Code ist verbraucht.

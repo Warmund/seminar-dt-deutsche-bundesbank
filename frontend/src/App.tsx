@@ -32,7 +32,7 @@ function pageFromHash() {
   return hash.startsWith('#evaluation') ? 'evaluation' : hash.startsWith('#review-completed') ? 'review-completed' : hash === '#review-new' ? 'review-new' : hash === '#review' ? 'review' : hash === '#analysis' ? 'analysis' : hash.startsWith('#classification') ? 'classification' : hash === '#profile' ? 'profile' : hash === '#settings' ? 'settings' : hash === '#admin' ? 'admin' : 'moneta'
 }
 
-const STUDY_TITLES: Record<string, string> = { 'study-sets': 'Nutzerstudie · Fallsets', 'study-runs': 'Nutzerstudie · Testläufe', 'study-evaluation': 'Nutzerstudie · Auswertung' }
+const STUDY_TITLES: Record<string, string> = { 'study-sets': 'Nutzerstudie · Fallsets', 'study-runs': 'Nutzerstudie · Studiensitzungen', 'study-evaluation': 'Nutzerstudie · Auswertung' }
 
 function App() {
   const [page, setPage] = useState(pageFromHash)

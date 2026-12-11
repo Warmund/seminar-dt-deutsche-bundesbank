@@ -427,7 +427,7 @@ function RunList() {
           : confirm.kind === 'invite-toggle' ? { title: confirm.invite.active ? 'Mehrfach-Code deaktivieren?' : 'Mehrfach-Code wieder aktivieren?', text: confirm.invite.active ? 'Mit diesem Code kann niemand mehr einen neuen Testlauf starten. Laufende Testläufe sind nicht betroffen.' : 'Mit diesem Code können wieder neue Testläufe gestartet werden.', action: confirm.invite.active ? 'Deaktivieren' : 'Aktivieren', destructive: confirm.invite.active }
             : { title: 'Mehrfach-Code löschen?', text: 'Der Code wird ungültig. Die damit gestarteten Testläufe und ihre Daten bleiben erhalten.', action: 'Löschen', destructive: true }
 
-  return <Page title="Testläufe" description="Testläufe anlegen, Zugangscodes ausgeben und den Stand der Sitzungen verfolgen. Die Liste aktualisiert sich alle 15 Sekunden."
+  return <Page title="Studiensitzungen" description="Testläufe anlegen, Zugangscodes ausgeben und den Stand der Sitzungen verfolgen. Die Liste aktualisiert sich alle 15 Sekunden."
     actions={<Button variant="outline" onClick={load}><RefreshCw data-icon="inline-start" />Aktualisieren</Button>}>
     <ErrorBox error={error} />
     <Card className="shadow-none">
@@ -499,7 +499,7 @@ function RunDetail({ id }: { id: string }) {
     api<NonNullable<typeof data>>(`sessions/${id}`).then(value => { if (active) setData(value) }).catch(e => { if (active) setError(e.message) })
     return () => { active = false }
   }, [id])
-  const back = <Button variant="outline" onClick={() => { window.location.hash = 'study-runs' }}><ArrowLeft data-icon="inline-start" />Alle Testläufe</Button>
+  const back = <Button variant="outline" onClick={() => { window.location.hash = 'study-runs' }}><ArrowLeft data-icon="inline-start" />Alle Studiensitzungen</Button>
   if (!data) return <Page title="Testlauf" description="" actions={back}><ErrorBox error={error} /></Page>
   const { session, entries, questionnaire } = data
   return <Page title={`Testlauf ${session.participant_code}`} description={`${session.case_set_name} · ${STATUS[session.status]} · Sprache ${session.language.toUpperCase()} · ${session.order_index !== null ? `Reihenfolge Nr. ${session.order_index + 1} (ausbalanciert)` : 'zufällige Reihenfolge'}`} actions={back}>
