@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { ImageLoadingBar } from '@/components/image-loading-bar'
 import { Markdown } from '@/components/markdown'
 import { Progress } from '@/components/ui/progress'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -161,6 +162,19 @@ function ScaleButtons({ value, onChange, values, label, low, high, compact = fal
   </div>
 }
 
+function StudyImage({ src, label, language }: { src: string; label: string; language: Language }) {
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const t = TEXT[language]
+
+  return <>
+    {status === 'loading' && <ImageLoadingBar label={`${label} · ${t.loading}`} />}
+    {status === 'error' && <p role="status" className="mt-2 text-sm text-muted-foreground">{t.imageLoadError}</p>}
+    <a className={status === 'ready' ? 'block' : 'hidden'} href={src} target="_blank" rel="noreferrer">
+      <img className="mt-2 w-full rounded-lg" src={src} alt={label} onLoad={() => setStatus('ready')} onError={() => setStatus('error')} />
+    </a>
+  </>
+}
+
 function Cases({ me, language, onChanged, message }: { me: Me; language: Language; onChanged: () => Promise<void>; message: (e: unknown) => string }) {
   const t = TEXT[language]
   const [rank, setRank] = useState(() => me.cases.find(item => !item.decided)?.rank ?? 1)
@@ -171,7 +185,14 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   const [rationale, setRationale] = useState('')
   const [question, setQuestion] = useState('')
   const [busy, setBusy] = useState(false)
-  const [asking, setAsking] = useState(false)
+  const [sending, setSending] = useState<{ rank: number; question: string } | null>(null)
+  const chatHistory = useRef<HTMLDivElement>(null)
+  const pendingQuestion = sending?.rank === rank ? sending.question : null
+  const messageCount = data?.entry.messages.length ?? 0
+  useEffect(() => {
+    const history = chatHistory.current
+    if (history) history.scrollTop = history.scrollHeight
+  }, [rank, pendingQuestion, messageCount])
   const [error, setError] = useState('')
   const [pending, setPending] = useState<number | 'finish' | null>(null)
   const [finishOpen, setFinishOpen] = useState(false)
@@ -224,8 +245,10 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
     setError('')
     try {
       await call(`me/cases/${rank}/decision`, 'POST', { final_code: finalCode, certainty, rationale: rationale.trim() })
-      const value = { ...data, entry: { ...data.entry, final_code: finalCode, certainty, rationale: rationale.trim(), decision: finalCode === data.ai.code ? 'confirmed' : 'corrected' } }
-      setData(value)
+      setData(current => current?.rank === rank ? {
+        ...current,
+        entry: { ...current.entry, final_code: finalCode, certainty, rationale: rationale.trim(), decision: finalCode === current.ai.code ? 'confirmed' : 'corrected' },
+      } : current)
       await onChanged()
       // Jump to the next open case (wrapping around); stay when all cases are decided.
       const open = new Set(me.cases.filter(item => !item.decided && item.rank !== rank).map(item => item.rank))
@@ -236,14 +259,23 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   }
 
   async function ask() {
-    if (!data || !question.trim()) return
-    setAsking(true)
+    const text = question.trim()
+    if (!data || sending || !text) return
+    setSending({ rank, question: text })
+    setQuestion('')
     setError('')
     try {
-      const answer = await call<{ question: string; answer: string }>(`me/cases/${rank}/chat`, 'POST', { question: question.trim() })
-      setData({ ...data, entry: { ...data.entry, messages: [...data.entry.messages, answer] } })
-      setQuestion('')
-    } catch (e) { setError(message(e)) } finally { setAsking(false) }
+      const answer = await call<{ question: string; answer: string }>(`me/cases/${rank}/chat`, 'POST', { question: text })
+      setData(current => {
+        if (current?.rank !== rank || current.entry.messages.slice(messageCount).some(item => item.question === answer.question && item.answer === answer.answer)) return current
+        return { ...current, entry: { ...current.entry, messages: [...current.entry.messages, answer] } }
+      })
+    } catch (e) {
+      if (rankRef.current === rank) {
+        setQuestion(current => current || text)
+        setError(message(e))
+      }
+    } finally { setSending(null) }
   }
 
   async function finish() {
@@ -286,7 +318,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               </TabsContent>
               <TabsContent value="images" className="max-h-[70vh] overflow-y-auto pr-2">
                 {(['satellite', 'osm'] as const).map(kind => <section key={kind} className="mt-4"><h3 className="font-medium">{kind === 'satellite' ? t.satellite : t.map}</h3>
-                  {data.images[kind] ? <a href={`/api/study/me/cases/${rank}/images/${kind}`} target="_blank" rel="noreferrer"><img className="mt-2 w-full rounded-lg" src={`/api/study/me/cases/${rank}/images/${kind}`} alt={kind === 'satellite' ? t.satellite : t.map} /></a> : <p className="py-2 text-sm text-muted-foreground">{t.missing}</p>}
+                  {data.images[kind] ? <StudyImage src={`/api/study/me/cases/${rank}/images/${kind}`} label={kind === 'satellite' ? t.satellite : t.map} language={language} /> : <p className="py-2 text-sm text-muted-foreground">{t.missing}</p>}
                 </section>)}
               </TabsContent>
               <TabsContent value="tags" className="max-h-[65vh] overflow-y-auto">
@@ -311,10 +343,34 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               </div>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
+              <h3 className="border-t pt-3 font-semibold">{t.explanation}</h3>
               <Markdown className="text-sm leading-relaxed" text={data.ai.explanation || t.noExplanation} />
               {data.ai.evidence.map((text, index) => <Markdown className="text-sm text-muted-foreground" key={index} text={text} />)}
               {data.ai.uncertainty && <Markdown className="text-sm" text={`**${t.uncertainty}:** ${data.ai.uncertainty}`} />}
             </CardContent>
+          </Card>
+          <Card className="gap-0 overflow-hidden border-violet-200 py-0 shadow-none dark:border-violet-900">
+            <div className="flex items-center gap-3 border-b border-violet-200 bg-violet-50 px-5 py-3 dark:border-violet-900 dark:bg-violet-950/40">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-4" /></span>
+              <div><h2 className="text-sm font-semibold">{t.questions}</h2><p className="text-xs text-muted-foreground">{t.questionsHint}</p></div>
+            </div>
+            <div ref={chatHistory} className="flex max-h-[28rem] min-h-28 flex-col gap-3 overflow-y-auto bg-violet-50/30 px-4 py-4 dark:bg-transparent" aria-live="polite">
+              {!messageCount && !pendingQuestion && <p className="m-auto max-w-xs text-center text-xs text-muted-foreground">{t.chatEmpty}</p>}
+              {data.entry.messages.map((item, index) => <div key={index} className="flex flex-col gap-3">
+                <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">{item.question}</div>
+                <div className="flex max-w-[92%] gap-2"><span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-3.5" /></span>
+                  <div className="rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2"><Markdown className="text-sm" text={item.answer} /></div></div>
+              </div>)}
+              {pendingQuestion && <>
+                <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">{pendingQuestion}</div>
+                <div className="flex gap-2"><span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-3.5" /></span><div className="flex items-center gap-2 rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />{t.asking}</div></div>
+              </>}
+            </div>
+            <form className="flex items-end gap-2 border-t bg-background p-3" onSubmit={event => { event.preventDefault(); void ask() }}>
+              <Textarea id="study-question" aria-label={t.question} rows={1} className="max-h-32 min-h-10 resize-none" placeholder={t.chatPlaceholder} value={question} maxLength={2000} onChange={e => setQuestion(e.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void ask() } }} />
+              <Button type="submit" size="icon" className="shrink-0 bg-violet-600 text-white hover:bg-violet-700" disabled={!!sending || !question.trim()} aria-label={t.ask}><SendHorizontal aria-hidden="true" /></Button>
+            </form>
           </Card>
           <Card className="border-primary/25 shadow-none">
             <CardHeader><CardTitle className="flex items-center justify-between gap-3">{t.yourDecision}{dirty ? <Badge variant="outline">{t.unsaved}</Badge> : saved?.final_code ? <Badge variant="secondary"><Check data-icon="inline-start" />{t.saved}</Badge> : null}</CardTitle></CardHeader>
@@ -328,26 +384,6 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               <Field><FieldLabel htmlFor="study-rationale">{t.rationale}</FieldLabel><Textarea id="study-rationale" className="min-h-24" placeholder={t.rationaleHint} value={rationale} maxLength={5000} onChange={e => setRationale(e.target.value)} /></Field>
               <Button disabled={busy || !complete || !dirty} onClick={save}>{t.save}</Button>
             </FieldGroup></CardContent>
-          </Card>
-          <Card className="gap-0 overflow-hidden border-violet-200 py-0 shadow-none dark:border-violet-900">
-            <div className="flex items-center gap-3 border-b border-violet-200 bg-violet-50 px-5 py-3 dark:border-violet-900 dark:bg-violet-950/40">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-4" /></span>
-              <div><h2 className="text-sm font-semibold">{t.questions}</h2><p className="text-xs text-muted-foreground">{t.questionsHint}</p></div>
-            </div>
-            <div className="flex max-h-[28rem] min-h-28 flex-col gap-3 overflow-y-auto bg-violet-50/30 px-4 py-4 dark:bg-transparent" aria-live="polite">
-              {!data.entry.messages.length && !asking && <p className="m-auto max-w-xs text-center text-xs text-muted-foreground">{t.chatEmpty}</p>}
-              {data.entry.messages.map((item, index) => <div key={index} className="flex flex-col gap-3">
-                <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">{item.question}</div>
-                <div className="flex max-w-[92%] gap-2"><span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-3.5" /></span>
-                  <div className="rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2"><Markdown className="text-sm" text={item.answer} /></div></div>
-              </div>)}
-              {asking && <div className="flex gap-2"><span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-3.5" /></span><div className="flex items-center gap-2 rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />{t.asking}</div></div>}
-            </div>
-            <form className="flex items-end gap-2 border-t bg-background p-3" onSubmit={event => { event.preventDefault(); void ask() }}>
-              <Textarea id="study-question" aria-label={t.question} rows={1} className="max-h-32 min-h-10 resize-none" placeholder={t.chatPlaceholder} value={question} maxLength={2000} onChange={e => setQuestion(e.target.value)}
-                onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (!asking && question.trim()) void ask() } }} />
-              <Button type="submit" size="icon" className="shrink-0 bg-violet-600 text-white hover:bg-violet-700" disabled={asking || !question.trim()} aria-label={t.ask}><SendHorizontal aria-hidden="true" /></Button>
-            </form>
           </Card>
         </div>
       </div>}
