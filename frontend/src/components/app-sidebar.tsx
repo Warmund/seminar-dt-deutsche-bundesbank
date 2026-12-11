@@ -1,5 +1,5 @@
 import type * as React from "react"
-import { CommandIcon, ChartColumnIcon, ScanLineIcon, FolderIcon, LogOutIcon, Settings2Icon, UserRoundIcon, ShieldCheckIcon, ListChecksIcon, UsersIcon, ChartNoAxesCombinedIcon } from "lucide-react"
+import { CommandIcon, ChartColumnIcon, ScanLineIcon, FolderIcon, LogOutIcon, Settings2Icon, UserRoundIcon, ShieldCheckIcon, PlusIcon, ListChecksIcon, UsersIcon, ChartNoAxesCombinedIcon } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarGroupContent,
   SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
@@ -28,6 +28,7 @@ export function AppSidebar({ username, isAdmin, page, onLogout, ...props }: Reac
           </SidebarMenuButton></SidebarMenuItem>
         </SidebarMenu></SidebarGroupContent></SidebarGroup>
         <SidebarGroup><SidebarGroupLabel>Prüfstation</SidebarGroupLabel><SidebarGroupContent><SidebarMenu>
+          {isAdmin && <SidebarMenuItem><SidebarMenuButton asChild isActive={page === 'review-new'}><a href="#review-new"><PlusIcon /><span>Neue Prüfung anlegen</span></a></SidebarMenuButton></SidebarMenuItem>}
           <SidebarMenuItem><SidebarMenuButton asChild isActive={page === 'review'}><a href="#review"><ShieldCheckIcon /><span>Laufende Prüfungen</span></a></SidebarMenuButton></SidebarMenuItem>
           <SidebarMenuItem><SidebarMenuButton asChild isActive={page === 'review-completed'}><a href="#review-completed"><FolderIcon /><span>Abgeschlossene Prüfungen</span></a></SidebarMenuButton></SidebarMenuItem>
         </SidebarMenu></SidebarGroupContent></SidebarGroup>
