@@ -29,7 +29,7 @@ function pageFromHash() {
   if (hash.startsWith('#study-sets')) return 'study-sets'
   if (hash.startsWith('#study-runs')) return 'study-runs'
   if (hash.startsWith('#study-evaluation')) return 'study-evaluation'
-  return hash.startsWith('#evaluation') ? 'evaluation' : hash.startsWith('#review-completed') ? 'review-completed' : hash === '#review' ? 'review' : hash === '#analysis' ? 'analysis' : hash.startsWith('#classification') ? 'classification' : hash === '#profile' ? 'profile' : hash === '#settings' ? 'settings' : hash === '#admin' ? 'admin' : 'moneta'
+  return hash.startsWith('#evaluation') ? 'evaluation' : hash.startsWith('#review-completed') ? 'review-completed' : hash === '#review-new' ? 'review-new' : hash === '#review' ? 'review' : hash === '#analysis' ? 'analysis' : hash.startsWith('#classification') ? 'classification' : hash === '#profile' ? 'profile' : hash === '#settings' ? 'settings' : hash === '#admin' ? 'admin' : 'moneta'
 }
 
 const STUDY_TITLES: Record<string, string> = { 'study-sets': 'Nutzerstudie · Fallsets', 'study-runs': 'Nutzerstudie · Testläufe', 'study-evaluation': 'Nutzerstudie · Auswertung' }
@@ -85,13 +85,14 @@ function App() {
       <SidebarProvider style={{ '--sidebar-width': 'calc(var(--spacing) * 72)', '--header-height': 'calc(var(--spacing) * 12)' } as React.CSSProperties}>
         <AppSidebar variant="inset" username={user.username} isAdmin={user.is_admin} page={page} onLogout={logout} />
         <SidebarInset>
-          <SiteHeader title={STUDY_TITLES[page] ?? (page === 'evaluation' ? 'Evaluation' : page === 'review-completed' ? 'Abgeschlossene Prüfungen' : page === 'review' ? 'Prüfstation' : page === 'analysis' ? 'Analyse' : page === 'classification' ? 'Klassifizierung' : page === 'profile' ? 'Profil' : page === 'settings' ? 'Einstellungen' : page === 'admin' ? 'Admin-Panel' : 'Moneta')} />
+          <SiteHeader title={STUDY_TITLES[page] ?? (page === 'evaluation' ? 'Evaluation' : page === 'review-completed' ? 'Abgeschlossene Prüfungen' : page === 'review-new' ? 'Neue Prüfung anlegen' : page === 'review' ? 'Prüfstation' : page === 'analysis' ? 'Analyse' : page === 'classification' ? 'Klassifizierung' : page === 'profile' ? 'Profil' : page === 'settings' ? 'Einstellungen' : page === 'admin' ? 'Admin-Panel' : 'Moneta')} />
           {page === 'moneta' && <MonetaPage />}
           {page === 'classification' && <ClassificationPage />}
           {page === 'analysis' && <AnalysisPage />}
           {page === 'evaluation' && <ReviewResultsPage key="evaluation" evaluation />}
           {page === 'review-completed' && <ReviewResultsPage key="completed" />}
-          {page === 'review' && <ReviewPage isAdmin={user.is_admin} username={user.username} />}
+          {page === 'review' && <ReviewPage key="ongoing" isAdmin={user.is_admin} username={user.username} />}
+          {page === 'review-new' && user.is_admin && <ReviewPage key="new" isAdmin username={user.username} creating />}
           {page === 'settings' && <SettingsPage />}
           {page === 'profile' && <ProfilePage username={user.username} />}
           {page.startsWith('study-') && (user.is_admin ? <StudyAdminPage key={page} section={page === 'study-sets' ? 'sets' : page === 'study-runs' ? 'runs' : 'evaluation'} /> : <p className="p-6">Administratorzugriff erforderlich.</p>)}
