@@ -9,10 +9,26 @@ import { test } from 'node:test'
 const output = mkdtempSync(join(tmpdir(), 'wz-analysis-test-'))
 let analysis
 try {
-  execFileSync(fileURLToPath(new URL('../node_modules/.bin/tsc', import.meta.url)), ['--ignoreConfig', '--skipLibCheck', '--target', 'es2022', '--module', 'esnext', '--outDir', output, fileURLToPath(new URL('../src/lib/analysis.ts', import.meta.url))])
+  execFileSync(process.execPath, [fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)), '--ignoreConfig', '--skipLibCheck', '--target', 'es2022', '--module', 'esnext', '--outDir', output, fileURLToPath(new URL('../src/lib/analysis.ts', import.meta.url))])
   analysis = await import(`data:text/javascript;base64,${readFileSync(join(output, 'analysis.js')).toString('base64')}`)
 } finally { rmSync(output, { recursive: true, force: true }) }
-const { normalize, stats, threshold, hash } = analysis
+const { normalize, stats, threshold, hash, precisionRecall } = analysis
+
+test('precision-recall groups tied scores and excludes missing confidence', () => {
+  const { items } = normalize([
+    { reference: 'A', prediction: 'A', confidence: 0.9 },
+    { reference: 'A', prediction: 'B', confidence: 0.9 },
+    { reference: 'B', prediction: 'B', confidence: 0.4 },
+    { reference: 'C', prediction: 'C' },
+  ])
+  assert.deepEqual(precisionRecall(items), { scored: 3, points: [
+    { recall: 0, precision: 100 },
+    { recall: 50, precision: 50 },
+    { recall: 100, precision: 2 / 3 * 100 },
+  ] })
+  assert.deepEqual(precisionRecall([items[1], items[3]]), { scored: 1, points: [] })
+  assert.deepEqual(precisionRecall([]), { scored: 0, points: [] })
+})
 
 test('normalizes saved runs and legacy imports without inventing confidence', () => {
   const { items, skipped } = normalize({ items: [

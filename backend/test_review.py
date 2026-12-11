@@ -58,7 +58,9 @@ def test_blind_review_and_persistence(monkeypatch):
             review.act(run_id,1,review.Action(action='save',code='C',certainty=4),c,user)
             complete=review.review_progress(c,user)['items'][0]
             assert complete['completed'] and complete['username']=='tester'
-            metrics=review.evaluation(run_id,1,c,user)['metrics']
+            evaluated=review.evaluation(run_id,1,c,user)
+            assert [item['confidence'] for item in evaluated['items']]==[0.7,0.7]
+            metrics=evaluated['metrics']
             assert metrics['human_correct']==2 and metrics['fixed']==1 and metrics['overall_correct']==3
             with pytest.raises(HTTPException):review.act(run_id,0,review.Action(action='save',code='A',certainty=1),c,user)
             with pytest.raises(HTTPException):review.evaluation(run_id,1,c,{'id':999,'is_admin':False})
