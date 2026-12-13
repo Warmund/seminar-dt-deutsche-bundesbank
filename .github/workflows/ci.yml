@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: CI checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: wz_ci
+          POSTGRES_USER: wz
+          POSTGRES_PASSWORD: local-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wz -d wz_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://wz:local-ci@127.0.0.1:5432/wz_ci
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+      - name: Type-check and build frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Test frontend
+        working-directory: frontend
+        run: npm test
+      - name: Install backend test dependencies
+        run: python -m pip install -r backend/requirements-test.txt
+      - name: Test backend with PostgreSQL
+        working-directory: backend
+        run: python -m pytest
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Test the study in Chromium
+        working-directory: frontend
+        run: npx playwright test

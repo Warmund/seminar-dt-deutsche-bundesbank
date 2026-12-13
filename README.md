@@ -18,6 +18,10 @@ Das Frontend kann separat mit `cd frontend`, `npm install` und `npm run dev` ges
 
 Für Backend-Tests `backend/requirements-test.txt` installieren und im Backend-Verzeichnis `pytest` ausführen. Mit `TEST_DATABASE_URL` auf eine separate PostgreSQL-Testdatenbank wird zusätzlich der Integrationstest ausgeführt; er legt das Schema bei Bedarf an und entfernt seine Testdaten.
 
+GitHub Actions führt Linting, den TypeScript- und Vite-Build, die Frontend-Tests, pytest mit PostgreSQL und den Playwright-Test bei Pull Requests gegen `main` sowie bei Pushes auf `main` aus.
+
+Für den lokalen Browsertest die Backend-Testabhängigkeiten installieren und `TEST_DATABASE_URL` auf eine leere, entbehrliche PostgreSQL-Datenbank namens `wz_ci` setzen. Im Verzeichnis `frontend` nacheinander `npm ci`, `npm run build`, `npx playwright install chromium` und `npx playwright test` ausführen. Playwright startet FastAPI und Vite auf den Ports 8000 und 5173. Der Test legt synthetische Studiendaten in der Testdatenbank an.
+
 ## Anmeldung im Forschungsprototyp
 
 Bei einem bereits vorhandenen Datenbank-Volume zunächst die neuen Tabellen anlegen (bestehende Daten bleiben erhalten):

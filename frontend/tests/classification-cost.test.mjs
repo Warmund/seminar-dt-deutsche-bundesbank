@@ -9,7 +9,7 @@ import { test } from 'node:test'
 const output = mkdtempSync(join(tmpdir(), 'wz-cost-test-'))
 let estimateRunCost
 try {
-  execFileSync(fileURLToPath(new URL('../node_modules/.bin/tsc', import.meta.url)), ['--ignoreConfig', '--skipLibCheck', '--target', 'es2022', '--module', 'esnext', '--outDir', output, fileURLToPath(new URL('../src/lib/classification-cost.ts', import.meta.url))])
+  execFileSync(process.execPath, [fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)), '--ignoreConfig', '--skipLibCheck', '--target', 'es2022', '--module', 'esnext', '--outDir', output, fileURLToPath(new URL('../src/lib/classification-cost.ts', import.meta.url))])
   ;({ estimateRunCost } = await import(`data:text/javascript;base64,${readFileSync(join(output, 'classification-cost.js')).toString('base64')}`))
 } finally { rmSync(output, { recursive: true, force: true }) }
 

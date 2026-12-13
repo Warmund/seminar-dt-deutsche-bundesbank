@@ -9,7 +9,7 @@ import { test } from 'node:test'
 const output = mkdtempSync(join(tmpdir(), 'wz-study-selection-test-'))
 let selection
 try {
-  execFileSync(fileURLToPath(new URL('../node_modules/.bin/tsc', import.meta.url)), ['--ignoreConfig', '--skipLibCheck', '--target', 'es2022', '--module', 'esnext', '--outDir', output, fileURLToPath(new URL('../src/lib/study-selection.ts', import.meta.url))])
+  execFileSync(process.execPath, [fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url)), '--ignoreConfig', '--skipLibCheck', '--target', 'es2022', '--module', 'esnext', '--outDir', output, fileURLToPath(new URL('../src/lib/study-selection.ts', import.meta.url))])
   selection = await import(pathToFileURL(join(output, 'study-selection.js')).href)
 } finally {
   rmSync(output, { recursive: true, force: true })
