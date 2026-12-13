@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Copy, Download, KeyRound, Plus, RefreshCw, Sparkles } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -333,7 +334,7 @@ type Invite = { id: number; case_set_id: number; case_set_name: string; access_c
 type ShownCode = { code: string; title: string; shared: boolean }
 
 function CodeDialog({ shown, onClose }: { shown: ShownCode | null; onClose: () => void }) {
-  const link = `${window.location.origin}/#study`
+  const link = shown ? `${window.location.origin}/#study/?${new URLSearchParams({ code: shown.code })}` : ''
   const [copied, setCopied] = useState('')
   const copy = (value: string) => { void navigator.clipboard?.writeText(value).then(() => setCopied(value)) }
   const close = () => { setCopied(''); onClose() }
@@ -341,6 +342,7 @@ function CodeDialog({ shown, onClose }: { shown: ShownCode | null; onClose: () =
     <DialogContent className="sm:max-w-lg">
       <DialogHeader><DialogTitle>{shown?.title}</DialogTitle><DialogDescription>{shown?.shared ? 'Diesen Code können beliebig viele Personen nutzen. Jede Person erhält automatisch einen eigenen Testlauf mit eigenem Teilnehmercode.' : 'Code und Link lassen sich in der Übersicht jederzeit wieder anzeigen.'}</DialogDescription></DialogHeader>
       <div className="flex min-w-0 flex-col gap-4">
+        {shown && <QRCodeSVG value={link} title="QR-Code zum Studieneinladungslink" size={192} marginSize={4} className="self-center" />}
         <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted px-4 py-3"><span className="font-mono text-2xl tracking-widest">{shown?.code}</span><Button size="sm" variant="outline" onClick={() => shown && copy(shown.code)}><Copy data-icon="inline-start" />{copied === shown?.code ? 'Kopiert' : 'Kopieren'}</Button></div>
         <div className="flex min-w-0 items-center justify-between gap-3 text-sm"><span className="min-w-0 break-all">Link: <span className="font-mono">{link}</span></span><Button size="sm" variant="outline" className="shrink-0" onClick={() => copy(link)}>{copied === link ? 'Kopiert' : 'Link kopieren'}</Button></div>
         <Button variant="secondary" onClick={() => shown && copy(`Link: ${link}\nZugangscode: ${shown.code}`)}><Copy data-icon="inline-start" />{copied.startsWith('Link:') ? 'Kopiert' : 'Link und Code zusammen kopieren'}</Button>
