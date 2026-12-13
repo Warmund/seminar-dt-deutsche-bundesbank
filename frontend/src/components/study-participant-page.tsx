@@ -90,7 +90,7 @@ export function StudyParticipantPage() {
 }
 
 function CodeForm({ language, initialError, onDone, message }: { language: Language; initialError: string; onDone: () => Promise<void>; message: (e: unknown) => string }) {
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(() => new URLSearchParams(window.location.hash.split('?')[1]).get('code') ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(initialError)
   const t = TEXT[language]
