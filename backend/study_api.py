@@ -20,7 +20,7 @@ import psycopg
 from fastapi import Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import study_evaluation
 from auth import admin_user, origin_check
@@ -56,7 +56,9 @@ def ensure_schema(connection):
     if _schema_ready:
         return
     # Columns added after the first release; when any is missing the idempotent DDL runs once.
-    required = [('study_sessions', 'invite_id'), ('study_case_sets', 'difficulty'), ('study_case_sets', 'order_mode'), ('study_sessions', 'order_index'), ('study_sessions', 'questionnaire_draft')]
+    required = [('study_sessions', 'invite_id'), ('study_case_sets', 'difficulty'), ('study_case_sets', 'order_mode'),
+                ('study_sessions', 'order_index'), ('study_sessions', 'questionnaire_draft'),
+                ('study_sessions', 'name'), ('study_invites', 'name')]
     present = {(row['table_name'], row['column_name']) for row in connection.execute(
         "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name LIKE 'study_%%'").fetchall()}
     tables = connection.execute("SELECT to_regclass('study_access_tokens') IS NOT NULL AND to_regclass('study_invites') IS NOT NULL AS ok").fetchone()['ok']
@@ -636,8 +638,17 @@ def delete_case_set(case_set_id: int, connection: StudyDB):
 # Admin endpoints: test runs
 # ---------------------------------------------------------------------------------------------------------------
 
-class NewSession(BaseModel):
+class StudyRunName(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    name: str | None = Field(default=None, max_length=150)
+
+    @field_validator('name', mode='before')
+    @classmethod
+    def strip_name(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+
+class NewSession(StudyRunName):
     case_set_id: int
     participant_code: str = Field(pattern=r'^[A-Za-z0-9_-]{1,20}$')
     language: Literal['de', 'en'] = 'de'
@@ -684,8 +695,16 @@ def add_session(connection, case_set_id, participant_code, language, created_by,
 def create_session(data: NewSession, connection: StudyDB, user=Depends(admin_user)):
     session_id = add_session(connection, data.case_set_id, data.participant_code, data.language, user['id'])
     code, hashed = new_access_code(connection)
-    connection.execute('UPDATE study_sessions SET access_hash=%s, access_code=%s WHERE id=%s', (hashed, code, session_id))
+    connection.execute('UPDATE study_sessions SET access_hash=%s, access_code=%s, name=%s WHERE id=%s', (hashed, code, data.name, session_id))
     return {'id': session_id, 'access_code': code}
+
+
+@app.put('/api/study/admin/sessions/{session_id}/name', dependencies=[Depends(origin_check), Depends(admin_user)])
+def rename_session(session_id: uuid.UUID, data: StudyRunName, connection: StudyDB):
+    if not connection.execute('UPDATE study_sessions SET name=%s WHERE id=%s AND NOT pilot RETURNING id',
+                              (data.name, session_id)).fetchone():
+        raise HTTPException(404, 'Testlauf nicht gefunden.')
+    return {'ok': True}
 
 
 @app.post('/api/study/admin/sessions/{session_id}/code', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -722,8 +741,7 @@ def delete_session(session_id: uuid.UUID, connection: StudyDB):
     return {'ok': True}
 
 
-class NewInvite(BaseModel):
-    model_config = ConfigDict(extra='forbid')
+class NewInvite(StudyRunName):
     case_set_id: int
     language: Literal['de', 'en'] = 'de'
 
@@ -731,7 +749,7 @@ class NewInvite(BaseModel):
 @app.get('/api/study/admin/invites', dependencies=[Depends(admin_user)])
 def invites(connection: StudyDB):
     return {'items': connection.execute(
-        'SELECT i.id, i.case_set_id, c.name AS case_set_name, i.access_code, i.language, i.active, i.created_at, u.username AS created_by_name, '
+        'SELECT i.id, i.name, i.case_set_id, c.name AS case_set_name, i.access_code, i.language, i.active, i.created_at, u.username AS created_by_name, '
         '(SELECT count(*) FROM study_sessions s WHERE s.invite_id=i.id) AS sessions, '
         "(SELECT count(*) FROM study_sessions s WHERE s.invite_id=i.id AND s.status='completed') AS completed "
         'FROM study_invites i JOIN study_case_sets c ON c.id=i.case_set_id JOIN app_users u ON u.id=i.created_by WHERE NOT i.pilot ORDER BY i.created_at DESC').fetchall()}
@@ -742,9 +760,17 @@ def create_invite(data: NewInvite, connection: StudyDB, user=Depends(admin_user)
     if not connection.execute('SELECT 1 FROM study_case_sets WHERE id=%s', (data.case_set_id,)).fetchone():
         raise HTTPException(404, 'Fallset nicht gefunden.')
     code, hashed = new_access_code(connection)
-    row = connection.execute('INSERT INTO study_invites(case_set_id,access_hash,access_code,language,created_by) VALUES (%s,%s,%s,%s,%s) RETURNING id',
-                             (data.case_set_id, hashed, code, data.language, user['id'])).fetchone()
+    row = connection.execute('INSERT INTO study_invites(case_set_id,access_hash,access_code,language,created_by,name) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id',
+                             (data.case_set_id, hashed, code, data.language, user['id'], data.name)).fetchone()
     return {'id': row['id'], 'access_code': code}
+
+
+@app.put('/api/study/admin/invites/{invite_id}/name', dependencies=[Depends(origin_check), Depends(admin_user)])
+def rename_invite(invite_id: int, data: StudyRunName, connection: StudyDB):
+    if not connection.execute('UPDATE study_invites SET name=%s WHERE id=%s AND NOT pilot RETURNING id',
+                              (data.name, invite_id)).fetchone():
+        raise HTTPException(404, 'Mehrfach-Code nicht gefunden.')
+    return {'ok': True}
 
 
 class InviteState(BaseModel):
@@ -789,10 +815,11 @@ def entry_rows(connection, where='TRUE', params=()):
 
 def session_rows(connection, where='TRUE', params=()):
     sessions = connection.execute(
-        'SELECT s.id, s.case_set_id, c.name AS case_set_name, s.participant_code, s.language, s.pilot, s.status, s.created_at, s.started_at, '
+        'SELECT s.id, s.name, i.name AS invite_name, s.case_set_id, c.name AS case_set_name, s.participant_code, s.language, s.pilot, s.status, s.created_at, s.started_at, '
         's.cases_finished_at, s.finished_at, EXTRACT(EPOCH FROM (s.cases_finished_at - s.started_at)) AS case_seconds, '
         'q.raw_tlx, q.usability, u.username AS created_by_name, s.access_code, s.invite_id, s.order_index, c.order_mode '
         'FROM study_sessions s JOIN study_case_sets c ON c.id=s.case_set_id JOIN app_users u ON u.id=s.created_by '
+        'LEFT JOIN study_invites i ON i.id=s.invite_id '
         f'LEFT JOIN study_questionnaires q ON q.session_id=s.id WHERE {where} ORDER BY s.created_at DESC', params).fetchall()
     entries = entry_rows(connection, f's.id = ANY(%s)', ([s['id'] for s in sessions],)) if sessions else []
     by_session = {}

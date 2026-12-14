@@ -81,7 +81,7 @@ def test_full_study_flow(study):
     assert updated.status_code == 200 and updated.json()['positions'] == [0, 1, 2, 3]
 
     # Test runs freeze the case selection.
-    created = admin.post('/api/study/admin/sessions', json={'case_set_id': case_set['id'], 'participant_code': 'P01', 'language': 'en'})
+    created = admin.post('/api/study/admin/sessions', json={'case_set_id': case_set['id'], 'participant_code': 'P01', 'language': 'en', 'name': ' Testlauf '})
     assert created.status_code == 201
     session_id, code = created.json()['id'], created.json()['access_code']
     assert len(code) == 9 and code[4] == '-'
@@ -212,6 +212,7 @@ def test_full_study_flow(study):
     assert cells[('ai_wrong', 'hard')]['outcomes']['adopted'] == 1 and cells[('ai_wrong', 'hard')]['human_accuracy'] == 0
     assert metrics['unassigned'] == 0
     detail = admin.get(f'/api/study/admin/sessions/{session_id}').json()
+    assert detail['session']['name'] == 'Testlauf' and detail['session']['participant_code'] == 'P01'
     assert detail['session']['accuracy'] == 0.75 and detail['questionnaire']['usability'] == 4
     assert detail['questionnaire']['answers'] == {
         'tlx': tlx, 'usability': 4, 'collaboration': collaboration, 'helpfulness': helpfulness,
@@ -250,7 +251,7 @@ def test_full_study_flow(study):
     assert admin.get('/api/study/admin/sessions').json()['items'][0]['access_code'] == code
 
     # A shared code starts a separate test run with the next participant code for every person.
-    invite = admin.post('/api/study/admin/invites', json={'case_set_id': case_set['id'], 'language': 'de'})
+    invite = admin.post('/api/study/admin/invites', json={'case_set_id': case_set['id'], 'language': 'de', 'name': 'Gemeinsame Studie'})
     assert invite.status_code == 201
     shared = invite.json()['access_code']
     first, second, third = (TestClient(main.app, headers=ORIGIN) for _ in range(3))
@@ -261,6 +262,14 @@ def test_full_study_flow(study):
     assert first.post('/api/study/me/start', json={'consent': True}).status_code == 200 and second.get('/api/study/me').json()['status'] == 'created'
     listed = admin.get('/api/study/admin/invites').json()['items'][0]
     assert listed['access_code'] == shared and listed['sessions'] == 2 and listed['active'] is True
+    assert listed['name'] == 'Gemeinsame Studie'
+    assert admin.put(f"/api/study/admin/invites/{listed['id']}/name", json={'name': 'Studie – neu'}).status_code == 200
+    invited = {item['participant_code']: item for item in admin.get('/api/study/admin/sessions').json()['items'] if item['invite_id'] == listed['id']}
+    assert {item['invite_name'] for item in invited.values()} == {'Studie – neu'}
+    session_path = f"/api/study/admin/sessions/{invited['P02']['id']}"
+    assert admin.put(f'{session_path}/name', json={'name': 'Eigener Sitzungsname'}).status_code == 200
+    named = admin.get(session_path).json()['session']
+    assert named['name'] == 'Eigener Sitzungsname' and named['participant_code'] == 'P02'
     assert admin.post(f"/api/study/admin/invites/{listed['id']}/active", json={'active': False}).status_code == 200
     assert third.post('/api/study/access', json={'code': shared}).status_code == 410
     assert admin.delete(f"/api/study/admin/invites/{listed['id']}").status_code == 200
@@ -380,6 +389,10 @@ def test_existing_study_tables_are_upgraded():
             columns = {row['column_name'] for row in c.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='study_sessions'").fetchall()}
             assert {'invite_id', 'access_code', 'questionnaire_draft'} <= columns
             assert c.execute("SELECT count(*) AS n FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='study_case_sets' AND column_name='difficulty'").fetchone()['n'] == 1
+            c.execute('ALTER TABLE study_sessions DROP COLUMN name; ALTER TABLE study_invites DROP COLUMN name')
+            study_api._schema_ready = False
+            study_api.ensure_schema(c)
+            assert c.execute('SELECT name FROM study_sessions UNION ALL SELECT name FROM study_invites').fetchall() == []
     finally:
         with psycopg.connect(url, autocommit=True) as c:
             c.execute(f'DROP SCHEMA {schema} CASCADE')
