@@ -515,13 +515,16 @@ def balanced_order(positions, participant_code, fallback_index):
     return [positions[i] for i in sequences[index]], index
 
 
-class CaseSet(BaseModel):
+class CaseSetDetails(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: str = Field(min_length=1, max_length=150, pattern=r'\S')
+    note: str = Field(default='', max_length=2000)
+
+
+class CaseSet(CaseSetDetails):
     run_id: uuid.UUID
     positions: list[int] = Field(min_length=1, max_length=MAX_CASES)
     threshold: float | None = Field(default=None, ge=0, le=1)
-    note: str = Field(default='', max_length=2000)
     # Difficulty per case (position as key): second factor of the 2x2 design next to LLM correct/wrong.
     difficulty: Difficulty = Field(default_factory=dict)
     order_mode: OrderMode = 'random'
@@ -587,6 +590,15 @@ def update_case_set(case_set_id: int, data: CaseSet, connection: StudyDB):
     return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, difficulty=%s, order_mode=%s, updated_at=now() WHERE id=%s RETURNING *',
                               (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
                                clean_difficulty(data.positions, data.difficulty), data.order_mode, case_set_id)).fetchone()
+
+
+@app.put('/api/study/admin/case-sets/{case_set_id}/details', dependencies=[Depends(origin_check), Depends(admin_user)])
+def update_case_set_details(case_set_id: int, data: CaseSetDetails, connection: StudyDB):
+    updated = connection.execute('UPDATE study_case_sets SET name=%s, note=%s, updated_at=now() WHERE id=%s RETURNING *',
+                                 (data.name.strip(), data.note.strip(), case_set_id)).fetchone()
+    if not updated:
+        raise HTTPException(404, 'Fallset nicht gefunden.')
+    return updated
 
 
 @app.put('/api/study/admin/case-sets/{case_set_id}/difficulty', dependencies=[Depends(origin_check), Depends(admin_user)])

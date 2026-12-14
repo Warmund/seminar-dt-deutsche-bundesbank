@@ -106,7 +106,7 @@ export function StudyAdminPage({ section }: { section: 'sets' | 'runs' | 'evalua
 // Fallsets
 // ---------------------------------------------------------------------------------------------------------------
 
-type Draft = { id?: number; name: string; note: string; run_id: string; threshold: number | null; positions: number[]; difficulty: Record<string, Level>; order_mode: OrderMode }
+type Draft = { id?: number; locked?: boolean; name: string; note: string; run_id: string; threshold: number | null; positions: number[]; difficulty: Record<string, Level>; order_mode: OrderMode }
 const LEVEL: Record<Level, string> = { easy: 'Einfach', hard: 'Schwierig' }
 
 function CaseSetsSection() {
@@ -148,9 +148,9 @@ function CaseSetsSection() {
             <TableCell className="tabular-nums">{item.positions.length}<p className="text-xs text-muted-foreground">{Object.keys(item.difficulty ?? {}).length} mit Schwierigkeit · {item.order_mode === 'balanced' ? 'ausbalanciert' : 'zufällig'}</p></TableCell>
             <TableCell className="tabular-nums">{item.threshold === null ? '–' : percent(item.threshold)}</TableCell>
             <TableCell className="tabular-nums">{item.sessions}</TableCell>
-            <TableCell>{item.locked ? <Badge variant="secondary">Festgeschrieben</Badge> : <Badge variant="outline">Bearbeitbar</Badge>}</TableCell>
+            <TableCell>{item.locked ? <Badge variant="secondary">Fallauswahl festgeschrieben</Badge> : <Badge variant="outline">Bearbeitbar</Badge>}</TableCell>
             <TableCell className="text-right"><div className="flex justify-end gap-2">
-              <Button size="sm" variant="outline" onClick={() => setDraft({ id: item.id, name: item.name, note: item.note, run_id: item.run_id, threshold: item.threshold, positions: item.positions, difficulty: item.difficulty ?? {}, order_mode: item.order_mode ?? 'random' })}>{item.locked ? 'Ansehen' : 'Bearbeiten'}</Button>
+              <Button size="sm" variant="outline" onClick={() => setDraft({ ...item, difficulty: item.difficulty ?? {}, order_mode: item.order_mode ?? 'random' })}>Bearbeiten</Button>
               <Button size="sm" variant="outline" onClick={() => copy(item)}><Copy data-icon="inline-start" />Kopieren</Button>
               <Button size="sm" variant="ghost" onClick={() => setRemove(item)}>Löschen</Button>
             </div></TableCell>
@@ -167,7 +167,7 @@ function CaseSetsSection() {
 function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: Run[]; onClose: () => void }) {
   const [draft, setDraft] = useState(initial)
   const [candidates, setCandidates] = useState<Candidate[]>([])
-  const [locked, setLocked] = useState(false)
+  const [locked, setLocked] = useState(initial.locked ?? false)
   const [count, setCount] = useState(10)
   const [seed, setSeed] = useState(1)
   const [search, setSearch] = useState('')
@@ -216,7 +216,8 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
     setError('')
     try {
       const body = { name: draft.name, note: draft.note, run_id: draft.run_id, threshold: draft.threshold, positions: draft.positions, difficulty: draft.difficulty, order_mode: draft.order_mode }
-      if (draft.id) await api(`case-sets/${draft.id}`, 'PUT', body)
+      if (draft.id && locked) await api(`case-sets/${draft.id}/details`, 'PUT', { name: body.name, note: body.note })
+      else if (draft.id) await api(`case-sets/${draft.id}`, 'PUT', body)
       else await api('case-sets', 'POST', body)
       onClose()
     } catch (e) { setError(e instanceof Error ? e.message : 'Speichern fehlgeschlagen.') } finally { setBusy(false) }
@@ -228,14 +229,14 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
     try { await api(`case-sets/${draft.id}/difficulty`, 'PUT', { difficulty: draft.difficulty }); setSavedLevels(true) } catch (e) { setError(e instanceof Error ? e.message : 'Speichern fehlgeschlagen.') } finally { setBusy(false) }
   }
 
-  return <Page title={draft.id ? (locked ? 'Fallset ansehen' : 'Fallset bearbeiten') : 'Neues Fallset'} description="Die Kriterien aus dem Studienvorschlag sind nur Orientierung. Ihr könnt jede Kombination abgeschlossener Fälle wählen."
-    actions={<><Button variant="outline" onClick={onClose}><ArrowLeft data-icon="inline-start" />Zurück</Button>{locked ? <Button disabled={busy} onClick={saveLevels}>{savedLevels ? 'Gespeichert' : 'Schwierigkeit speichern'}</Button> : <Button disabled={busy || !draft.name.trim() || !draft.positions.length} onClick={save}>Fallset speichern</Button>}</>}>
+  return <Page title={draft.id ? 'Fallset bearbeiten' : 'Neues Fallset'} description="Die Kriterien aus dem Studienvorschlag sind nur Orientierung. Ihr könnt jede Kombination abgeschlossener Fälle wählen."
+    actions={<><Button variant="outline" onClick={onClose}><ArrowLeft data-icon="inline-start" />Zurück</Button>{locked && <Button variant="outline" disabled={busy} onClick={saveLevels}>{savedLevels ? 'Gespeichert' : 'Schwierigkeit speichern'}</Button>}<Button disabled={busy || !draft.name.trim() || (!locked && !draft.positions.length)} onClick={save}>{locked ? 'Name und Beschreibung speichern' : 'Fallset speichern'}</Button></>}>
     <ErrorBox error={error} />
-    {locked && <Alert><AlertDescription>Für dieses Fallset gibt es Testläufe; die Fälle sind festgeschrieben. Die Schwierigkeit lässt sich weiter anpassen, weil sie nur die Auswertung betrifft. Für andere Fälle in der Übersicht „Kopieren“ wählen.</AlertDescription></Alert>}
+    {locked && <Alert><AlertDescription>Für dieses Fallset gibt es Testläufe. Name, Beschreibung und Schwierigkeit bleiben bearbeitbar. Für eine andere Fallauswahl in der Übersicht „Kopieren“ wählen.</AlertDescription></Alert>}
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
       <div className="flex flex-col gap-5">
         <Card className="shadow-none"><CardContent><FieldGroup className="grid gap-4 md:grid-cols-2">
-          <Field><FieldLabel htmlFor="set-name">Name</FieldLabel><Input id="set-name" value={draft.name} maxLength={150} disabled={locked} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="z. B. Hauptstudie Januar" /></Field>
+          <Field><FieldLabel htmlFor="set-name">Name</FieldLabel><Input id="set-name" value={draft.name} maxLength={150} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="z. B. Hauptstudie Januar" /></Field>
           <Field><FieldLabel>Klassifikationslauf</FieldLabel><Select value={draft.run_id} disabled={locked} onValueChange={value => setDraft({ ...draft, run_id: value, positions: [], difficulty: {} })}><SelectTrigger aria-label="Klassifikationslauf"><SelectValue placeholder="Lauf wählen" /></SelectTrigger><SelectContent><SelectGroup>{runs.map(run => <SelectItem key={run.id} value={run.id}>{run.name} · {run.model} · {run.done} Ergebnisse · {run.owner}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>
           <Field><FieldLabel htmlFor="set-threshold">Konfidenzschwelle als Orientierung: {draft.threshold === null ? 'keine' : percent(draft.threshold)}</FieldLabel>
             <div className="flex items-center gap-3"><Switch checked={draft.threshold !== null} disabled={locked} onCheckedChange={value => setDraft({ ...draft, threshold: value ? 0.8 : null })} aria-label="Schwelle verwenden" />
@@ -243,7 +244,7 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
             <FieldDescription>Bestimmt Filter, Vergleichswert und Vorschlag. Fälle darüber bleiben wählbar.</FieldDescription></Field>
           <Field><FieldLabel>Reihenfolge der Fälle</FieldLabel><Select value={draft.order_mode} disabled={locked} onValueChange={value => setDraft({ ...draft, order_mode: value as OrderMode })}><SelectTrigger aria-label="Reihenfolge der Fälle"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="random">Zufällig je Testlauf</SelectItem><SelectItem value="balanced">Ausbalanciertes Rotierschema (Williams-Design)</SelectItem></SelectGroup></SelectContent></Select>
             <FieldDescription>{draft.order_mode === 'balanced' ? `Jeder Fall steht in jeder Position gleich oft und folgt jedem anderen Fall gleich oft. P01 erhält Reihenfolge 1, P02 Reihenfolge 2 usw.; nach ${williams(draft.positions.length || 1).length} Teilnehmenden beginnt das Schema von vorn.` : 'Jeder Testlauf erhält eine eigene zufällige Reihenfolge.'}</FieldDescription></Field>
-          <Field><FieldLabel htmlFor="set-note">Notiz</FieldLabel><Textarea id="set-note" value={draft.note} maxLength={2000} disabled={locked} onChange={e => setDraft({ ...draft, note: e.target.value })} placeholder="Warum diese Fälle?" /></Field>
+          <Field><FieldLabel htmlFor="set-note">Beschreibung</FieldLabel><Textarea id="set-note" value={draft.note} maxLength={2000} onChange={e => setDraft({ ...draft, note: e.target.value })} placeholder="Warum diese Fälle?" /></Field>
         </FieldGroup></CardContent></Card>
         <Card className="shadow-none">
           <CardHeader><CardTitle>Fälle</CardTitle><CardDescription>{visible.length} von {candidates.length} abgeschlossenen Fällen angezeigt</CardDescription></CardHeader>

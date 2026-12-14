@@ -87,6 +87,15 @@ def test_full_study_flow(study):
     assert len(code) == 9 and code[4] == '-'
     assert admin.post('/api/study/admin/sessions', json={'case_set_id': case_set['id'], 'participant_code': 'p01'}).status_code == 409
     assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}", json=body).status_code == 409
+    details_path = f"/api/study/admin/case-sets/{case_set['id']}/details"
+    details = {'name': ' Hauptstudie aktualisiert ', 'note': ' Auswahl für die Hauptstudie '}
+    assert admin.put(details_path, json={**details, 'positions': [0]}).status_code == 422
+    renamed = admin.put(details_path, json=details)
+    assert renamed.status_code == 200
+    prior = updated.json()
+    assert {**renamed.json(), 'updated_at': prior['updated_at']} == {
+        **prior, 'name': details['name'].strip(), 'note': details['note'].strip(),
+    }
     # Difficulty labels (second factor of the 2x2 design) stay editable after real test runs.
     labels = {'0': 'easy', '1': 'easy', '2': 'hard', '3': 'hard'}
     assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}/difficulty", json={'difficulty': {'5': 'easy'}}).status_code == 422
@@ -94,7 +103,8 @@ def test_full_study_flow(study):
     assert admin.put(f"/api/study/admin/case-sets/{case_set['id']}/difficulty", json={'difficulty': labels}).json()['difficulty'] == labels
     copy = admin.post(f"/api/study/admin/case-sets/{case_set['id']}/copy")
     assert copy.status_code == 201 and copy.json()['positions'] == [0, 1, 2, 3]
-    assert admin.get('/api/study/admin/case-sets').json()['items'][1]['locked'] is True
+    locked_set = admin.get('/api/study/admin/case-sets').json()['items'][1]
+    assert locked_set['locked'] is True and locked_set['name'] == 'Hauptstudie aktualisiert'
 
     # Participants only need the access code; codes are case-insensitive and the dash is optional.
     assert person.get('/api/study/me').status_code == 401
