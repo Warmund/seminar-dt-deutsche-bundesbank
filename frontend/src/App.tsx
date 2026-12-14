@@ -90,7 +90,7 @@ function App() {
           {page === 'classification' && <ClassificationPage />}
           {page === 'analysis' && <AnalysisPage />}
           {page === 'evaluation' && <ReviewResultsPage key="evaluation" evaluation />}
-          {page === 'review-completed' && <ReviewResultsPage key="completed" />}
+          {page === 'review-completed' && <ReviewResultsPage key="completed" canDelete={user.is_admin} />}
           {page === 'review' && <ReviewPage key="ongoing" isAdmin={user.is_admin} username={user.username} />}
           {page === 'review-new' && user.is_admin && <ReviewPage key="new" isAdmin username={user.username} creating />}
           {page === 'settings' && <SettingsPage />}
