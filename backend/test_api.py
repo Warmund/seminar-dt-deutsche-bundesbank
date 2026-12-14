@@ -13,6 +13,31 @@ def test_missing_database_configuration(monkeypatch):
         assert client.get("/api/health").status_code == 503
 
 
+@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL fehlt")
+def test_health_reuses_connection_after_failed_query(monkeypatch):
+    import psycopg
+
+    monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
+    connections = []
+    execute = psycopg.Connection.execute
+
+    def fail_second_health_query(connection, query, *args, **kwargs):
+        if query == "SELECT 1":
+            connections.append(connection)
+            if len(connections) == 2:
+                query = "SELECT 1 / 0"
+        return execute(connection, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", fail_second_health_query)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert client.get("/api/health").json() == {"status": "ok"}
+        assert client.get("/api/health").status_code == 500
+        assert client.get("/api/health").json() == {"status": "ok"}
+
+    first, failed, recovered = connections
+    assert first is failed is recovered
+
+
 def test_rejects_invalid_case():
     app.dependency_overrides[database] = lambda: None
     app.dependency_overrides[current_user] = lambda: {"id": 1, "username": "test"}

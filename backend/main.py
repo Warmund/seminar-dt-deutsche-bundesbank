@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -7,20 +8,47 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 from typing import Annotated, Any
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
-app = FastAPI(title="WZ-Validierung")
 
-
-def database():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     url = os.environ.get("DATABASE_URL")
     if not url:
+        app.state.database_pool = None
+        yield
+        return
+
+    pool = ConnectionPool(
+        url,
+        kwargs={"row_factory": dict_row},
+        min_size=0,
+        max_size=8,
+        max_idle=60,
+        timeout=5,
+        check=ConnectionPool.check_connection,
+        open=True,
+    )
+    app.state.database_pool = pool
+    try:
+        yield
+    finally:
+        pool.close(timeout=0.4)
+
+
+app = FastAPI(title="WZ-Validierung", lifespan=lifespan)
+
+
+def database(request: Request):
+    pool = getattr(request.app.state, "database_pool", None)
+    if pool is None:
         raise HTTPException(status_code=503, detail="DATABASE_URL ist nicht konfiguriert")
     try:
-        with psycopg.connect(url, row_factory=dict_row) as connection:
+        with pool.connection() as connection:
             connection.execute("SET LOCAL search_path TO public")
             yield connection
     except psycopg.OperationalError as exc:
