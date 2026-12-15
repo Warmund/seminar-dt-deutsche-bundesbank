@@ -19,6 +19,7 @@ import { SiteHeader } from '@/components/site-header'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { SpeedInsights } from '@vercel/speed-insights/react'
+import { Analytics } from '@vercel/analytics/react'
 import { StudyAdminPage } from '@/components/study-admin-page'
 import { StudyParticipantPage } from '@/components/study-participant-page'
 import './App.css' 
@@ -102,6 +103,7 @@ function App() {
       </SidebarProvider>
       <Toaster />
       <SpeedInsights />
+      <Analytics />
     </TooltipProvider>
   )
   return (
@@ -136,6 +138,7 @@ function App() {
         <p className="text-center text-sm text-muted-foreground">Zugangsdaten erhalten Sie von der Projektleitung.</p>
       </div>
       <SpeedInsights />
+      <Analytics />
     </div>
   )
 }
