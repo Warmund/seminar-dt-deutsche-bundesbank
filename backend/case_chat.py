@@ -17,11 +17,26 @@ def chat_model(run_model):
     return run_model
 
 
-def ask(connection, user, run_model, item, history, question, language='de'):
-    """Ask one question about a stored case. Returns the answer text and the model that answered."""
-    from classification_api import model_call
+def ask(connection, user, run_model, item, history, question, language='de', *, allow_fallback=False):
+    """Return the answer, the model that answered, and any reason for switching models."""
+    from classification_api import OpenAILimitError, model_call
+    from uni_mainz import chat_call, list_models
+
     context = {'name': item['name'], 'texts': (item['snapshot'] or {}).get('texts', {}), 'result': item['result'],
                'clues': item['clues'], 'history': history[-12:], 'question': question}
-    response, text = model_call(connection, user, chat_model(run_model), PROMPT_EN if language == 'en' else PROMPT,
-                                [{'type': 'input_text', 'text': json.dumps(context, ensure_ascii=False)}], clue=True)
-    return text, response.model
+    prompt = PROMPT_EN if language == 'en' else PROMPT
+    content = [{'type': 'input_text', 'text': json.dumps(context, ensure_ascii=False)}]
+    try:
+        response, text = model_call(connection, user, chat_model(run_model), prompt, content, clue=True)
+    except OpenAILimitError as exc:
+        if not allow_fallback:
+            raise
+        deepseek = next((model['id'] for model in list_models()
+                         if 'deepseek' in (model['id'] + ' ' + model['name']).lower()), None)
+        if deepseek is None:
+            raise
+        # Keep the study session locked until the fallback answer is saved.
+        response, text = chat_call(connection, deepseek, prompt, content, clue=True, commit=False)
+        reason = 'rate_limit' if exc.code in ('rate_limit_exceeded', 'slow_down') else 'quota'
+        return text, response.model, reason
+    return text, response.model, None

@@ -113,7 +113,7 @@ def act(run_id: uuid.UUID, position:int, data:Action, connection:Connection, use
     if data.action=='chat':
         if not data.question.strip(): raise HTTPException(422,'Bitte eine Frage eingeben.')
         import case_chat
-        text,model=case_chat.ask(connection,user,run['model'],item,entry['messages'],data.question)
+        text,model,_=case_chat.ask(connection,user,run['model'],item,entry['messages'],data.question)
         messages=entry['messages']+[{'question':data.question,'answer':text,'model':model}]
         connection.execute('UPDATE review_entries SET messages=%s WHERE run_id=%s AND position=%s AND user_id=%s',(Jsonb(messages),run_id,position,user['id']))
     connection.execute('UPDATE review_entries SET updated_at=now() WHERE run_id=%s AND position=%s AND user_id=%s',(run_id,position,user['id']))

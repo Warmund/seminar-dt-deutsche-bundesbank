@@ -24,3 +24,30 @@ test('a participant opens an invitation and saves a study decision', async ({ pa
   await page.reload()
   await expect(rationale).toHaveValue('Der Betrieb verkauft Waren im Einzelhandel.')
 })
+
+test('a participant sees the DeepSeek fallback on the answer and after reload', async ({ page }) => {
+  const messages = []
+  await page.route('**/api/study/me', route => route.fulfill({ json: {
+    participant_code: 'P01', language: 'de', status: 'running', total: 1,
+    cases: [{ rank: 1, name: 'Beispielbetrieb', decided: false }],
+  } }))
+  await page.route('**/api/study/me/events', route => route.fulfill({ json: { ok: true } }))
+  await page.route('**/api/study/me/cases/1', route => route.fulfill({ json: {
+    rank: 1, name: 'Beispielbetrieb', texts: {}, tags: {}, images: {}, clues: {},
+    ai: { code: 'G', explanation: '', evidence: [], confidence: null },
+    entry: { final_code: null, certainty: null, rationale: '', messages },
+  } }))
+  await page.route('**/api/study/me/cases/1/chat', route => {
+    const reply = { question: route.request().postDataJSON().question, answer: 'Die Quelle nennt Einzelhandel.', fallback: 'quota' }
+    messages.push(reply)
+    return route.fulfill({ json: reply })
+  })
+
+  await page.goto('/#study/')
+  await page.getByRole('textbox', { name: 'Ihre Frage' }).fill('Was spricht für die Zuordnung?')
+  await page.getByRole('button', { name: 'Fragen', exact: true }).click()
+  const notice = page.getByText('Fallback auf DeepSeek, da Tokens aufgebraucht', { exact: true })
+  await expect(notice).toBeVisible()
+  await page.reload()
+  await expect(notice).toBeVisible()
+})

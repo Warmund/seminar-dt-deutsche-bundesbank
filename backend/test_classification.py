@@ -90,7 +90,6 @@ def test_verbalized_confidence_schema_and_legacy_compatibility(monkeypatch):
 def test_openai_429_distinguishes_credit_and_rate_limits(monkeypatch):
     import httpx
     import pytest
-    from fastapi import HTTPException
     from openai import RateLimitError
 
     code = 'credit_balance_exhausted'
@@ -103,11 +102,11 @@ def test_openai_429_distinguishes_credit_and_rate_limits(monkeypatch):
             raise RateLimitError('rate limited', response=response, body={'code': code})
     monkeypatch.setattr(api, 'OpenAI', FakeClient)
     monkeypatch.setenv('OPENAI_API_KEY', 'test-only')
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(api.OpenAILimitError) as error:
         api.model_call(None, {'id': 1}, 'gpt-5-mini', '', [])
-    assert 'Guthaben' in error.value.detail
+    assert error.value.status_code == 503 and error.value.code == code and 'Guthaben' in error.value.detail
     code = 'rate_limit_exceeded'
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(api.OpenAILimitError) as error:
         api.model_call(None, {'id': 1}, 'gpt-5-mini', '', [])
     assert 'Anfragelimit' in error.value.detail and 'Guthaben' not in error.value.detail
 

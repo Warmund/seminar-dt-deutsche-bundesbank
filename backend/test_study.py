@@ -65,7 +65,7 @@ def study(monkeypatch):
             c.execute(f'DROP SCHEMA {schema} CASCADE')
 
 
-def test_full_study_flow(study):
+def test_full_study_flow(study, monkeypatch):
     admin = TestClient(main.app, headers=ORIGIN)
     person = TestClient(main.app, headers=ORIGIN)
 
@@ -152,8 +152,33 @@ def test_full_study_flow(study):
 
     # Questions are answered in the language of the test run.
     answer = person.post('/api/study/me/cases/1/chat', json={'question': 'Why this class?'})
-    assert answer.json()['answer'] == 'Antwort aus den Quellen.' and 'in English' in study.prompts[-1]
+    assert answer.json() == {'question': 'Why this class?', 'answer': 'Antwort aus den Quellen.', 'fallback': None}
+    assert 'in English' in study.prompts[-1]
     assert person.post('/api/study/me/cases/1/chat', json={'question': '   '}).status_code == 422
+
+    import classification_api
+    import uni_mainz
+
+    model = 'uni-mainz/DeepSeek V4.1 Flash'
+
+    def limit(*args, **kwargs):
+        raise classification_api.OpenAILimitError('OpenAI API credits exhausted', 'credit_balance_exhausted')
+
+    def deepseek(connection, selected, prompt, content, *, clue, commit):
+        assert selected == model and 'in English' in prompt and clue and not commit
+        assert 'Why this class?' in content[0]['text']
+        return SimpleNamespace(model=model), 'DeepSeek answer'
+
+    with monkeypatch.context() as patch:
+        patch.setattr(classification_api, 'model_call', limit)
+        patch.setattr(uni_mainz, 'list_models', lambda: [
+            {'id': 'uni-mainz/qwen', 'name': 'Qwen'}, {'id': model, 'name': 'DeepSeek V4.1 Flash'},
+        ])
+        patch.setattr(uni_mainz, 'chat_call', deepseek)
+        reply = person.post('/api/study/me/cases/1/chat', json={'question': 'What are the clues?'})
+    assert reply.status_code == 200
+    assert reply.json() == {'question': 'What are the clues?', 'answer': 'DeepSeek answer', 'fallback': 'quota'}
+    assert person.get('/api/study/me/cases/1').json()['entry']['messages'] == [answer.json(), reply.json()]
 
     # Decisions need class, certainty and rationale; finishing needs all cases decided.
     assert person.post('/api/study/me/cases/1/decision', json={'final_code': 'G', 'certainty': 4, 'rationale': ' '}).status_code == 422

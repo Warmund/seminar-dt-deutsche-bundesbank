@@ -34,7 +34,7 @@ def list_models():
         raise HTTPException(503, 'Modelle der Uni Mainz konnten nicht geladen werden. API-Key und Erreichbarkeit prüfen.') from None
 
 
-def chat_call(connection, model, prompt, content, clue=False):
+def chat_call(connection, model, prompt, content, clue=False, *, commit=True):
     from classification_api import Prediction, ConfidencePrediction
     key = os.environ.get('UNI_MAINZ_API_KEY')
     if not key:
@@ -70,7 +70,8 @@ def chat_call(connection, model, prompt, content, clue=False):
             try:
                 connection.execute('SELECT pg_sleep(1)')
             finally:
-                connection.commit()
+                if commit:
+                    connection.commit()
         message = response.choices[0].message
         if clue:
             if not message.content:

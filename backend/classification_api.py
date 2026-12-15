@@ -135,6 +135,12 @@ def execute_classification(data, connection, user, row=None, images=None, model=
             'output_tokens': response.usage.output_tokens if response.usage else None}
 
 
+class OpenAILimitError(HTTPException):
+    def __init__(self, detail, code):
+        super().__init__(503, detail)
+        self.code = code
+
+
 def model_call(connection, user, model, prompt, content, clue=False):
     if model.startswith('uni-mainz/'):
         from uni_mainz import chat_call
@@ -164,7 +170,7 @@ def model_call(connection, user, model, prompt, content, clue=False):
             'slow_down': 'OpenAI begrenzt die Anfragegeschwindigkeit. Bitte später erneut versuchen.',
         }
         message = messages.get(exc.code, 'OpenAI-Kontingent oder Anfragelimit erreicht. Bitte API-Abrechnung und Limits prüfen oder später erneut versuchen.')
-        raise HTTPException(503, message) from None
+        raise OpenAILimitError(message, exc.code) from None
     except APITimeoutError:
         raise HTTPException(504, 'Die Modellantwort hat zu lange gedauert. Kein automatischer Neuversuch.') from None
     except OpenAIError:

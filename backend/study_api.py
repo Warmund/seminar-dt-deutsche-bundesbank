@@ -255,7 +255,9 @@ def case(rank: int, connection: StudyDB, session=Depends(participant)):
                'explanation': prediction.get('explanation') or '', 'evidence': prediction.get('evidence') or [],
                'uncertainty': prediction.get('uncertainty') or ''},
         'entry': {'decision': entry['decision'], 'final_code': entry['final_code'], 'certainty': entry['certainty'],
-                  'rationale': entry['rationale'], 'messages': [{'question': m['question'], 'answer': m['answer']} for m in entry['messages']]},
+                  'rationale': entry['rationale'], 'messages': [
+                      {'question': m['question'], 'answer': m['answer'], 'fallback': m.get('fallback')} for m in entry['messages']
+                  ]},
     }
 
 
@@ -336,12 +338,13 @@ def chat(rank: int, data: Question, connection: StudyDB, session=Depends(partici
     item = connection.execute('SELECT * FROM classification_run_items WHERE run_id=%s AND position=%s', (row['run_id'], entry['position'])).fetchone()
     run = connection.execute('SELECT model FROM classification_runs WHERE id=%s', (row['run_id'],)).fetchone()
     history = [{'question': m['question'], 'answer': m['answer']} for m in entry['messages']]
-    answer, model = case_chat.ask(connection, None, run['model'], item, history, data.question.strip(), row['language'])
-    message = {'question': data.question.strip(), 'answer': answer, 'model': model}
+    question = data.question.strip()
+    answer, model, fallback = case_chat.ask(connection, None, run['model'], item, history, question, row['language'], allow_fallback=True)
+    message = {'question': question, 'answer': answer, 'fallback': fallback}
     connection.execute('UPDATE study_entries SET messages = messages || %s WHERE session_id=%s AND position=%s',
-                       (Jsonb([message]), row['id'], entry['position']))
-    log_event(connection, row['id'], 'chat', entry['position'], {'rank': rank, 'question': message['question'], 'model': model})
-    return {'question': message['question'], 'answer': answer}
+                       (Jsonb([{**message, 'model': model}]), row['id'], entry['position']))
+    log_event(connection, row['id'], 'chat', entry['position'], {'rank': rank, 'question': question, 'model': model})
+    return message
 
 
 @app.post('/api/study/me/finish-cases', dependencies=[Depends(origin_check)])

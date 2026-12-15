@@ -154,6 +154,10 @@ const de = {
   question: 'Ihre Frage',
   ask: 'Fragen',
   asking: 'Antwort wird erstellt …',
+  chatFallback: {
+    quota: 'Fallback auf DeepSeek, da Tokens aufgebraucht',
+    rate_limit: 'Fallback auf DeepSeek, da das OpenAI-Anfragelimit erreicht ist',
+  },
   finish: 'Fälle abschließen',
   finishHint: (open: number) => open ? `Noch ${open} ${open === 1 ? 'Fall' : 'Fälle'} offen.` : 'Alle Fälle sind entschieden.',
   finishTitle: 'Fälle abschließen?',
@@ -238,6 +242,10 @@ const en: typeof de = {
   question: 'Your question',
   ask: 'Ask',
   asking: 'Generating answer …',
+  chatFallback: {
+    quota: 'Using DeepSeek because the OpenAI token quota is exhausted',
+    rate_limit: 'Using DeepSeek because the OpenAI request limit was reached',
+  },
   finish: 'Finish cases',
   finishHint: open => open ? `${open} ${open === 1 ? 'case' : 'cases'} still open.` : 'All cases are decided.',
   finishTitle: 'Finish cases?',

@@ -21,11 +21,12 @@ import { questionnaireBlocks, questionnaireLabels, type QuestionnaireDraft } fro
 
 type Status = 'created' | 'running' | 'questionnaire' | 'completed'
 type Me = { participant_code: string; language: Language; status: Status; cases: { rank: number; name: string; decided: boolean }[]; total: number; questionnaire_draft?: QuestionnaireDraft }
+type ChatMessage = { question: string; answer: string; fallback?: 'quota' | 'rate_limit' | null }
 type CaseData = {
   rank: number; total: number; name: string; texts: Record<string, string>; tags: Record<string, unknown>
   images: Record<'satellite' | 'osm', boolean>; clues: Record<string, string>
   ai: { code: string | null; confidence: number | null; explanation: string; evidence: string[]; uncertainty: string }
-  entry: { decision: string | null; final_code: string | null; certainty: number | null; rationale: string; messages: { question: string; answer: string }[] }
+  entry: { decision: string | null; final_code: string | null; certainty: number | null; rationale: string; messages: ChatMessage[] }
 }
 
 class StudyError extends Error {
@@ -253,7 +254,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
     setQuestion('')
     setError('')
     try {
-      const answer = await call<{ question: string; answer: string }>(`me/cases/${rank}/chat`, 'POST', { question: text })
+      const answer = await call<ChatMessage>(`me/cases/${rank}/chat`, 'POST', { question: text })
       setData(current => {
         if (current?.rank !== rank || current.entry.messages.slice(messageCount).some(item => item.question === answer.question && item.answer === answer.answer)) return current
         return { ...current, entry: { ...current.entry, messages: [...current.entry.messages, answer] } }
@@ -347,7 +348,10 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               {data.entry.messages.map((item, index) => <div key={index} className="flex flex-col gap-3">
                 <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">{item.question}</div>
                 <div className="flex max-w-[92%] gap-2"><span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-3.5" /></span>
-                  <div className="rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2"><Markdown className="text-sm" text={item.answer} /></div></div>
+                  <div className="rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2">
+                    {item.fallback && <p className="mb-1 text-xs font-medium text-muted-foreground">{t.chatFallback[item.fallback]}</p>}
+                    <Markdown className="text-sm" text={item.answer} />
+                  </div></div>
               </div>)}
               {pendingQuestion && <>
                 <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">{pendingQuestion}</div>
