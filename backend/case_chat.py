@@ -20,7 +20,7 @@ def chat_model(run_model):
 def ask(connection, user, run_model, item, history, question, language='de', *, allow_fallback=False):
     """Return the answer, the model that answered, and any reason for switching models."""
     from classification_api import OpenAILimitError, model_call
-    from uni_mainz import chat_call, list_models
+    from uni_mainz import chat_call, deepseek_model
 
     context = {'name': item['name'], 'texts': (item['snapshot'] or {}).get('texts', {}), 'result': item['result'],
                'clues': item['clues'], 'history': history[-12:], 'question': question}
@@ -31,8 +31,7 @@ def ask(connection, user, run_model, item, history, question, language='de', *, 
     except OpenAILimitError as exc:
         if not allow_fallback:
             raise
-        deepseek = next((model['id'] for model in list_models()
-                         if 'deepseek' in (model['id'] + ' ' + model['name']).lower()), None)
+        deepseek = deepseek_model()
         if deepseek is None:
             raise
         # Keep the study session locked until the fallback answer is saved.

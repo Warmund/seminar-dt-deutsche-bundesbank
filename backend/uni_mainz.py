@@ -34,6 +34,11 @@ def list_models():
         raise HTTPException(503, 'Modelle der Uni Mainz konnten nicht geladen werden. API-Key und Erreichbarkeit prüfen.') from None
 
 
+def deepseek_model():
+    return next((model['id'] for model in list_models()
+                 if 'deepseek' in (model['id'] + ' ' + model['name']).lower()), None)
+
+
 def chat_call(connection, model, prompt, content, clue=False, *, commit=True):
     from classification_api import Prediction, ConfidencePrediction
     key = os.environ.get('UNI_MAINZ_API_KEY')

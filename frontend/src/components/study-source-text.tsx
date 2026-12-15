@@ -67,11 +67,21 @@ function SourceBody({ source, text }: { source: string; text: string }) {
 
 const sourceTitles: Record<string, string> = { website: 'Website', wikipedia: 'Wikipedia', wikidata: 'Wikidata' }
 
-export function StudySourceText({ source, text }: { source: string; text: string }) {
+export type StudyTextBlock = { kind: 'heading' | 'paragraph'; text: string }
+
+type SourceTextProps = { source: string } & (
+  { text: string; blocks?: never } | { text?: never; blocks: StudyTextBlock[] }
+)
+
+export function StudySourceText({ source, text, blocks }: SourceTextProps) {
   return <section className="border-b py-5 last:border-0">
     <h3 className="font-semibold">{Object.hasOwn(sourceTitles, source) ? sourceTitles[source] : source}</h3>
     <div className="mt-3 max-w-[72ch] wrap-anywhere text-sm leading-7">
-      <SourceBody source={source} text={text} />
+      {blocks ? <div className="space-y-4 whitespace-pre-wrap">
+        {blocks.map((block, index) => block.kind === 'heading'
+          ? <h4 key={index} className="font-semibold">{block.text}</h4>
+          : <p key={index}>{block.text}</p>)}
+      </div> : <SourceBody source={source} text={text} />}
     </div>
   </section>
 }

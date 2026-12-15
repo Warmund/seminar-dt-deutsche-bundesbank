@@ -204,6 +204,13 @@ CREATE TABLE IF NOT EXISTS study_events (
     data jsonb NOT NULL DEFAULT '{}'::jsonb,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS study_prepared_texts (
+    run_id uuid NOT NULL,
+    position integer NOT NULL,
+    preparation jsonb NOT NULL,
+    PRIMARY KEY (run_id, position),
+    FOREIGN KEY (run_id, position) REFERENCES classification_run_items(run_id, position) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS study_events_session ON study_events (session_id, id);
 CREATE TABLE IF NOT EXISTS study_questionnaires (
     session_id uuid PRIMARY KEY REFERENCES study_sessions(id) ON DELETE CASCADE,

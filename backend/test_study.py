@@ -133,6 +133,26 @@ def test_full_study_flow(study, monkeypatch):
     assert person.get('/api/study/me/cases/5').status_code == 404
     assert admin.get('/api/study/me').status_code == 401  # admin cookie jar has no participant token
 
+    # The first visit prepares the authorized source, and later visits use the same layout.
+    import study_text
+
+    def prepare(connection, model, parts):
+        assert model == 'gpt-5-mini'
+        return {'layout': {source: [{'kind': 'paragraph', 'end': len(fragments)}] for source, fragments in parts.items()},
+                'fallback': False}
+
+    path = '/api/study/me/cases/1/prepared-text'
+    assert admin.post(path).status_code == 401
+    with monkeypatch.context() as patch:
+        patch.setattr(study_text, 'prepare', prepare)
+        prepared = person.post(path)
+    original = person.get('/api/study/me/cases/1').json()['texts']['website']
+    assert prepared.status_code == 200 and prepared.json() == {
+        'sources': {'website': [{'kind': 'paragraph', 'text': original}]}, 'fallback': False,
+    }
+    assert person.post(path).json() == prepared.json()
+    assert person.post('/api/study/me/cases/5/prepared-text').status_code == 404
+
     # Time is summed per case over all visits, measured on the server.
     person.post('/api/study/me/events', json={'action': 'show', 'rank': 1})
     with study.db() as c:

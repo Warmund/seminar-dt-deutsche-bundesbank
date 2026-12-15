@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ZoomableImage } from '@/components/zoomable-image'
-import { StudySourceText } from '@/components/study-source-text'
+import { StudySourceText, type StudyTextBlock } from '@/components/study-source-text'
 import { Markdown } from '@/components/markdown'
 import { Progress } from '@/components/ui/progress'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -39,6 +39,34 @@ async function call<T = unknown>(path: string, method = 'GET', body?: unknown): 
   const value = await response.json().catch(() => null)
   if (!response.ok) throw new StudyError(typeof value?.detail === 'string' ? value.detail : 'generic', response.status)
   return value as T
+}
+
+type PreparedText = { sources: Record<string, StudyTextBlock[]>; fallback: boolean }
+
+function PreparedSourceTexts({ rank, language }: { rank: number; language: Language }) {
+  const t = TEXT[language]
+  const [result, setResult] = useState<PreparedText | 'error' | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    call<PreparedText>(`me/cases/${rank}/prepared-text`, 'POST').then(
+      value => { if (active) setResult(value) },
+      () => { if (active) setResult('error') },
+    )
+    return () => { active = false }
+  }, [rank, attempt])
+
+  if (!result) return <p role="status" className="py-4 text-sm text-muted-foreground">{t.preparingText}</p>
+  if (result === 'error') return <div className="space-y-2 py-4">
+    <p role="status" className="text-sm text-muted-foreground">{t.preparedTextError}</p>
+    <Button size="sm" variant="outline" onClick={() => { setResult(null); setAttempt(value => value + 1) }}>{t.retryPreparation}</Button>
+  </div>
+  return <>
+    {result.fallback && <p className="pt-4 text-xs text-muted-foreground">{t.preparedTextFallback}</p>}
+    {Object.entries(result.sources).map(([source, blocks]) => <StudySourceText key={source} source={source} blocks={blocks} />)}
+    {!Object.keys(result.sources).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
+  </>
 }
 
 // Timing events are best effort; the server measures the time between them.
@@ -300,10 +328,21 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
           <CardHeader><CardTitle>{t.sources}</CardTitle></CardHeader>
           <CardContent>
             <Tabs defaultValue="texts" key={rank}>
-              <TabsList className="w-full"><TabsTrigger value="texts">{t.texts}</TabsTrigger><TabsTrigger value="images">{t.images}</TabsTrigger><TabsTrigger value="tags">{t.tags}</TabsTrigger>{Object.keys(data.clues).length > 0 && <TabsTrigger value="clues">{t.clues}</TabsTrigger>}</TabsList>
+              <TabsList className="h-auto! min-h-8 w-full flex-wrap">
+                <TabsTrigger value="texts">{t.texts}</TabsTrigger>
+                <TabsTrigger value="prepared-text">{t.preparedText}</TabsTrigger>
+                <TabsTrigger value="images">{t.images}</TabsTrigger>
+                <TabsTrigger value="tags">{t.tags}</TabsTrigger>
+                {Object.keys(data.clues).length > 0 && <TabsTrigger value="clues">{t.clues}</TabsTrigger>}
+              </TabsList>
               <TabsContent value="texts" className="max-h-[65vh] overflow-y-auto pr-2">
                 {Object.entries(data.texts).map(([source, text]) => <StudySourceText key={source} source={source} text={text} />)}
                 {!Object.keys(data.texts).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
+              </TabsContent>
+              <TabsContent value="prepared-text" className="max-h-[65vh] overflow-y-auto pr-2">
+                {Object.keys(data.texts).length
+                  ? <PreparedSourceTexts rank={rank} language={language} />
+                  : <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
               </TabsContent>
               <TabsContent value="images">
                 {(['satellite', 'osm'] as const).map(kind => <section key={kind} className="mt-4"><h3 className="font-medium">{kind === 'satellite' ? t.satellite : t.map}</h3>

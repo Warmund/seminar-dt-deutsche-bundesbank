@@ -61,7 +61,8 @@ def ensure_schema(connection):
                 ('study_sessions', 'name'), ('study_invites', 'name')]
     present = {(row['table_name'], row['column_name']) for row in connection.execute(
         "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name LIKE 'study_%%'").fetchall()}
-    tables = connection.execute("SELECT to_regclass('study_access_tokens') IS NOT NULL AND to_regclass('study_invites') IS NOT NULL AS ok").fetchone()['ok']
+    tables = connection.execute("SELECT to_regclass('study_access_tokens') IS NOT NULL AND to_regclass('study_invites') IS NOT NULL "
+                                "AND to_regclass('study_prepared_texts') IS NOT NULL AS ok").fetchone()['ok']
     state = {'ready': tables and all(column in present for column in required)}
     if not state['ready']:
         ddl = Path(__file__).with_name('schema.sql').read_text(encoding='utf-8').split(SCHEMA_MARKER, 1)[1].split('\n', 1)[1]
@@ -259,6 +260,33 @@ def case(rank: int, connection: StudyDB, session=Depends(participant)):
                       {'question': m['question'], 'answer': m['answer'], 'fallback': m.get('fallback')} for m in entry['messages']
                   ]},
     }
+
+
+@app.post('/api/study/me/cases/{rank}/prepared-text', dependencies=[Depends(origin_check)])
+def prepared_text(rank: int, connection: StudyDB, session=Depends(participant)):
+    import study_text
+
+    if session['status'] != 'running':
+        raise HTTPException(409, 'not_started' if session['status'] == 'created' else 'locked')
+    entry = entry_for_rank(connection, session, rank)
+    key = (session['run_id'], entry['position'])
+    # One layout per stored case, even if several participants open it at once.
+    item = connection.execute(
+        'SELECT i.snapshot, r.model FROM classification_run_items i JOIN classification_runs r ON r.id=i.run_id '
+        'WHERE i.run_id=%s AND i.position=%s FOR NO KEY UPDATE OF i', key,
+    ).fetchone()
+    texts = (item['snapshot'] or {}).get('texts') or {}
+    if not texts:
+        return {'sources': {}, 'fallback': False}
+    parts = study_text.fragments(texts)
+    stored = connection.execute(
+        'SELECT preparation FROM study_prepared_texts WHERE run_id=%s AND position=%s', key,
+    ).fetchone()
+    preparation = stored['preparation'] if stored else study_text.prepare(connection, item['model'], parts)
+    if not stored:
+        connection.execute('INSERT INTO study_prepared_texts (run_id,position,preparation) VALUES (%s,%s,%s)',
+                           (*key, Jsonb(preparation)))
+    return {'sources': study_text.source_blocks(parts, preparation['layout']), 'fallback': preparation['fallback']}
 
 
 @app.get('/api/study/me/cases/{rank}/images/{kind}')
