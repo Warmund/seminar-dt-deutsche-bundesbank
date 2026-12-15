@@ -3,7 +3,8 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/
 import { FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ImageLoadingBar } from '@/components/image-loading-bar'
-export function ZoomableImage({src,label,language='de'}:{src:string;label:string;language?:'de'|'en'}){
+import { cn } from '@/lib/utils'
+export function ZoomableImage({src,label,language='de',fitToScreen=false}:{src:string;label:string;language?:'de'|'en';fitToScreen?:boolean}){
  const strings = language === 'de' ? {loading:'wird geladen',error:'Bild konnte nicht geladen werden.',open:'vergrößern',viewport:'Zoombare Bildansicht'} : {loading:'loading',error:'The image could not be loaded.',open:'enlarge',viewport:'Zoomable image'}
  const [status,setStatus]=useState<'loading'|'ready'|'error'>('loading')
  const [zoom,setZoom]=useState(100)
@@ -23,8 +24,8 @@ export function ZoomableImage({src,label,language='de'}:{src:string;label:string
   {status==='loading'&&<ImageLoadingBar label={`${label} · ${strings.loading}`} />}
   {status==='error'&&<p role="status" className="mt-2 text-sm text-muted-foreground">{strings.error}</p>}
   <DialogTrigger asChild>
-   <button type="button" className={status==='ready'?'mt-2 block w-full cursor-zoom-in rounded-lg':'hidden'} disabled={status!=='ready'} aria-label={`${label} ${strings.open}`}>
-    <img className="w-full rounded-lg" src={src} alt={label} onLoad={()=>setStatus('ready')} onError={()=>setStatus('error')}/>
+   <button type="button" className={cn(status==='ready'?'mt-2 block w-full cursor-zoom-in rounded-lg':'hidden',fitToScreen&&'mx-auto max-w-96')} disabled={status!=='ready'} aria-label={`${label} ${strings.open}`}>
+    <img className={cn('w-full rounded-lg',fitToScreen&&'max-h-[min(24rem,60svh)] object-contain')} src={src} alt={label} onLoad={()=>setStatus('ready')} onError={()=>setStatus('error')}/>
    </button>
   </DialogTrigger>
   <DialogContent className="sm:max-w-5xl" aria-describedby={undefined}>
@@ -35,7 +36,7 @@ export function ZoomableImage({src,label,language='de'}:{src:string;label:string
     <output htmlFor="review-image-zoom">{zoom} %</output>
    </div>
    <div ref={attachWheelZoom} className="max-h-[70vh] min-w-0 overflow-auto rounded-md border" tabIndex={0} role="region" aria-label={strings.viewport}>
-    <img className="max-w-none cursor-grab select-none active:cursor-grabbing" style={{width:`${zoom}%`}} src={src} alt={label} draggable={false}
+    <img className={cn('max-w-none cursor-grab select-none active:cursor-grabbing',fitToScreen&&'object-contain')} style={{width:`${zoom}%`,maxHeight:fitToScreen?`${zoom*0.6}svh`:undefined}} src={src} alt={label} draggable={false}
      onPointerDown={event=>{
       if(event.pointerType!=='mouse' || event.button!==0)return
       dragPosition.current={x:event.clientX,y:event.clientY}

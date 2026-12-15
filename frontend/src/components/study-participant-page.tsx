@@ -304,9 +304,9 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
                 {Object.entries(data.texts).map(([source, text]) => <StudySourceText key={source} source={source} text={text} />)}
                 {!Object.keys(data.texts).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
               </TabsContent>
-              <TabsContent value="images" className="max-h-[70vh] overflow-y-auto pr-2">
+              <TabsContent value="images">
                 {(['satellite', 'osm'] as const).map(kind => <section key={kind} className="mt-4"><h3 className="font-medium">{kind === 'satellite' ? t.satellite : t.map}</h3>
-                  {data.images[kind] ? <ZoomableImage key={`${rank}/${kind}`} src={`/api/study/me/cases/${rank}/images/${kind}`} label={kind === 'satellite' ? t.satellite : t.map} language={language} /> : <p className="py-2 text-sm text-muted-foreground">{t.missing}</p>}
+                  {data.images[kind] ? <ZoomableImage key={`${rank}/${kind}`} src={`/api/study/me/cases/${rank}/images/${kind}`} label={kind === 'satellite' ? t.satellite : t.map} language={language} fitToScreen /> : <p className="py-2 text-sm text-muted-foreground">{t.missing}</p>}
                 </section>)}
               </TabsContent>
               <TabsContent value="tags" className="max-h-[65vh] overflow-y-auto">
