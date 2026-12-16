@@ -63,7 +63,6 @@ function PreparedSourceTexts({ rank, language }: { rank: number; language: Langu
     <Button size="sm" variant="outline" onClick={() => { setResult(null); setAttempt(value => value + 1) }}>{t.retryPreparation}</Button>
   </div>
   return <>
-    {result.fallback && <p className="pt-4 text-xs text-muted-foreground">{t.preparedTextFallback}</p>}
     {Object.entries(result.sources).map(([source, blocks]) => <StudySourceText key={source} source={source} blocks={blocks} />)}
     {!Object.keys(result.sources).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
   </>
@@ -388,7 +387,6 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
                 <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground">{item.question}</div>
                 <div className="flex max-w-[92%] gap-2"><span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white"><Bot aria-hidden="true" className="size-3.5" /></span>
                   <div className="rounded-2xl rounded-tl-sm border bg-background px-3.5 py-2">
-                    {item.fallback && <p className="mb-1 text-xs font-medium text-muted-foreground">{t.chatFallback[item.fallback]}</p>}
                     <Markdown className="text-sm" text={item.answer} />
                   </div></div>
               </div>)}
