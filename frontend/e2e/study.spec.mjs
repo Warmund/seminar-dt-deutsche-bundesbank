@@ -27,7 +27,7 @@ test('a participant opens an invitation and saves a study decision', async ({ pa
   expect(preparations).toBe(0)
   await page.getByRole('tab', { name: 'Textfeld aufbereitet' }).click()
   await expect(page.getByRole('heading', { level: 4, name: 'Wir verkaufen Waren im Einzelhandel.' })).toBeVisible()
-  await expect(page.getByText('Mit DeepSeek (Uni Mainz) aufbereitet.')).toBeVisible()
+  await expect(page.getByText(/DeepSeek|Uni Mainz/)).toHaveCount(0)
   expect(preparations).toBe(1)
   await page.getByRole('radio', { name: 'Vorschlag bestätigen (G)' }).click()
   await page.getByRole('radiogroup', { name: 'Wie sicher sind Sie sich?' }).getByRole('radio', { name: '4', exact: true }).click()
@@ -40,7 +40,7 @@ test('a participant opens an invitation and saves a study decision', async ({ pa
   await expect(rationale).toHaveValue('Der Betrieb verkauft Waren im Einzelhandel.')
 })
 
-test('a participant sees the DeepSeek fallback on the answer and after reload', async ({ page }) => {
+test('a participant does not see which model answered, also after reload', async ({ page }) => {
   const messages = []
   await page.route('**/api/study/me', route => route.fulfill({ json: {
     participant_code: 'P01', language: 'de', status: 'running', total: 1,
@@ -61,8 +61,10 @@ test('a participant sees the DeepSeek fallback on the answer and after reload', 
   await page.goto('/#study/')
   await page.getByRole('textbox', { name: 'Ihre Frage' }).fill('Was spricht für die Zuordnung?')
   await page.getByRole('button', { name: 'Fragen', exact: true }).click()
-  const notice = page.getByText('Fallback auf DeepSeek, da Tokens aufgebraucht', { exact: true })
-  await expect(notice).toBeVisible()
+  const answer = page.getByText('Die Quelle nennt Einzelhandel.')
+  await expect(answer).toBeVisible()
+  await expect(page.getByText(/DeepSeek|Fallback/)).toHaveCount(0)
   await page.reload()
-  await expect(notice).toBeVisible()
+  await expect(answer).toBeVisible()
+  await expect(page.getByText(/DeepSeek|Fallback/)).toHaveCount(0)
 })
