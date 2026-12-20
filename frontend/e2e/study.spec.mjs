@@ -20,7 +20,7 @@ test('a participant opens an invitation and saves a study decision', async ({ pa
   await expect(page.getByRole('heading', { name: 'E2E-Beispielbetrieb' })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Webseite', selected: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: /Texte|Textfeld aufbereitet/ })).toHaveCount(0)
-  await expect(page.getByRole('heading', { level: 4, name: 'Wir verkaufen Waren im Einzelhandel.' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 4, name: 'Wir verkaufen Waren im Einzelhandel.', exact: true })).toBeVisible()
   await expect(page.getByText(/DeepSeek|Uni Mainz/)).toHaveCount(0)
   await expect(page.getByText('Stellen Sie hier Ihre Frage an die KI.')).toBeVisible()
   expect(preparations).toBe(0)
@@ -29,24 +29,67 @@ test('a participant opens an invitation and saves a study decision', async ({ pa
   const rationale = page.getByLabel('Ihre Begründung', { exact: false })
   await rationale.fill('Der Betrieb verkauft Waren im Einzelhandel.')
   await page.getByRole('button', { name: 'Entscheidung speichern' }).click()
-  await expect(page.getByText('Gespeichert', { exact: true })).toBeVisible()
+  await expect(page.getByText('Alle Fälle sind entschieden.')).toBeVisible()
 
   await page.reload()
-  await expect(rationale).toHaveValue('Der Betrieb verkauft Waren im Einzelhandel.')
+  await expect(page.getByText('Alle Fälle sind entschieden.')).toBeVisible()
+  await expect(rationale).toHaveCount(0)
+  await page.getByRole('button', { name: 'Fälle abschließen' }).click()
+  await expect(page.getByRole('heading', { name: 'Fragebogen', exact: true })).toBeVisible()
 })
 
-test('a participant does not see which model answered, also after reload', async ({ page }) => {
-  const messages = []
+async function mockStudy(page, tags, messages = []) {
   await page.route('**/api/study/me', route => route.fulfill({ json: {
     participant_code: 'P01', language: 'de', status: 'running', total: 1,
     cases: [{ rank: 1, name: 'Beispielbetrieb', decided: false }],
   } }))
   await page.route('**/api/study/me/events', route => route.fulfill({ json: { ok: true } }))
   await page.route('**/api/study/me/cases/1', route => route.fulfill({ json: {
-    rank: 1, name: 'Beispielbetrieb', texts: {}, tags: {}, images: {}, clues: {},
+    rank: 1, name: 'Beispielbetrieb', sources: {}, tags, images: {}, clues: {},
     ai: { code: 'G', explanation: '', evidence: [], confidence: null },
     entry: { final_code: null, certainty: null, rationale: '', messages },
   } }))
+}
+
+test('Bei Wiederaufnahme bleiben gespeicherte Fälle gesperrt', async ({ page }) => {
+  await mockStudy(page, {})
+  await page.route('**/api/study/me', route => route.fulfill({ json: {
+    participant_code: 'P01', language: 'de', status: 'running', total: 2,
+    cases: [{ rank: 1, name: 'Beispielbetrieb', decided: false }, { rank: 2, name: 'Erledigt', decided: true }],
+  } }))
+  await page.goto('/#study/')
+  const navigation = page.getByRole('navigation', { name: 'Fälle' })
+  await expect(navigation.getByRole('button', { name: /2/ })).toBeDisabled()
+  await expect(navigation.getByRole('button', { name: '1' })).toBeEnabled()
+  await expect(page.getByText('Nach dem Speichern können Sie diesen Fall nicht erneut öffnen oder ändern.')).toBeVisible()
+})
+
+test('Ortsangaben übersetzen Merkmale und bündeln Adressen ohne Webseiten', async ({ page }) => {
+  await mockStudy(page, {
+    'addr:city': 'Frankfurt', 'addr:postcode': '60311', 'addr:street': 'Markt', 'addr:housenumber': '2a',
+    'addr:country': 'DE', name: 'Museum_Café', craft: 'metal_construction', leisure: 'fitness_centre',
+    website: 'https://example.org', 'contact:website': 'https://example.com',
+  })
+  await page.goto('/#study/')
+  await page.getByRole('tab', { name: 'Ortsangaben aus OSM' }).click()
+  const panel = page.getByRole('tabpanel')
+  await expect(panel.getByText(/OpenStreetMap/)).toBeVisible()
+  for (const row of ['Straße Markt 2a', 'Ort 60311 Frankfurt', 'Land Deutschland', 'Name Museum_Café', 'Handwerk Metallbau', 'Freizeit Fitnessstudio']) {
+    await expect(panel.getByRole('row', { name: row, exact: true })).toBeVisible()
+  }
+  await expect(panel.getByRole('row')).toHaveCount(6)
+})
+
+test('Eine Webseite allein ergibt keine Ortsangaben', async ({ page }) => {
+  await mockStudy(page, { website: 'https://example.org' })
+  await page.goto('/#study/')
+  await page.getByRole('tab', { name: 'Ortsangaben aus OSM' }).click()
+  await expect(page.getByText('Keine Ortsangaben vorhanden.')).toBeVisible()
+})
+
+test('a participant does not see which model answered, also after reload', async ({ page }) => {
+  const messages = []
+  await mockStudy(page, {}, messages)
   await page.route('**/api/study/me/cases/1/chat', route => {
     const reply = { question: route.request().postDataJSON().question, answer: 'Die Quelle nennt Einzelhandel.', fallback: 'quota' }
     messages.push(reply)

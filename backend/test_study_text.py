@@ -46,3 +46,14 @@ def test_preparation_preserves_the_complete_wording_and_uses_deepseek(monkeypatc
 def test_invalid_layouts_cannot_reach_the_ui(plan):
     with pytest.raises(ValueError):
         study_text.source_blocks({'website': ['One. ', 'Two.']}, plan)
+
+
+def test_website_cleanup_keeps_prose_and_handles_cached_layouts():
+    text = 'Zum Inhalt springen Menü Home LinkedIn Wir beraten zu LinkedIn und Datenschutz. Impressum Datenschutz'
+    plan = {'kind': 'paragraph', 'end': 1}
+    sources = study_text.source_blocks({'website': [text], 'wikipedia': [text]}, {'website': [plan], 'wikipedia': [plan]})
+    assert sources['website'][0]['text'] == 'Wir beraten zu LinkedIn und Datenschutz.'
+    assert sources['wikipedia'][0]['text'] == text
+    assert study_text.clean_website('Anmelden | Teilen Unser Betrieb', ['Anmelden | Teilen']) == 'Unser Betrieb'
+    assert study_text.clean_website('Wir bauen Häuser.', ['Wir bauen Häuser.']) == 'Wir bauen Häuser.'
+    assert study_text.clean_website('Hof Hof', ['Hof', 'erfunden', None]) == 'Hof Hof'
