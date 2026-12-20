@@ -17,6 +17,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { SECTION_CODES, TLX, TLX_SCALES, sectionName } from '@/lib/study-i18n'
 import { belowThreshold, suggest, summarize, williams, type Candidate } from '@/lib/study-selection'
 
+const DEFAULT_THRESHOLD = 0.9
+
 type Run = { id: string; name: string; model: string; owner: string; done: number; total: number; created_at: string }
 type Level = 'easy' | 'hard'
 type OrderMode = 'random' | 'balanced'
@@ -136,7 +138,7 @@ function CaseSetsSection() {
 
   if (draft) return <CaseSetEditor draft={draft} runs={runs} onClose={async () => { setDraft(null); await load() }} />
   return <Page title="Fallsets" description="Fälle für die Nutzerstudie frei zusammenstellen. Alle Testläufe eines Fallsets sehen dieselben Fälle in zufälliger Reihenfolge."
-    actions={<Button disabled={!runs.length} onClick={() => setDraft({ name: '', note: '', run_id: runs[0]?.id ?? '', threshold: 0.8, positions: [], difficulty: {}, order_mode: 'random' })}><Plus data-icon="inline-start" />Neues Fallset</Button>}>
+    actions={<Button disabled={!runs.length} onClick={() => setDraft({ name: '', note: '', run_id: runs[0]?.id ?? '', threshold: DEFAULT_THRESHOLD, positions: [], difficulty: {}, order_mode: 'random' })}><Plus data-icon="inline-start" />Neues Fallset</Button>}>
     <ErrorBox error={error} />
     {!runs.length && <Alert><AlertDescription>Es gibt noch keinen Klassifikationslauf mit abgeschlossenen Ergebnissen.</AlertDescription></Alert>}
     <Card className="shadow-none"><CardContent>
@@ -211,16 +213,26 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
   const cellCount = (correct: boolean, level: Level | null) => chosen.filter(item => item.correct === correct && (level ? draft.difficulty[String(item.position)] === level : !draft.difficulty[String(item.position)])).length
   const [savedLevels, setSavedLevels] = useState(false)
 
+  const [preparing, setPreparing] = useState('')
+
   async function save() {
     setBusy(true)
     setError('')
     try {
       const body = { name: draft.name, note: draft.note, run_id: draft.run_id, threshold: draft.threshold, positions: draft.positions, difficulty: draft.difficulty, order_mode: draft.order_mode }
       if (draft.id && locked) await api(`case-sets/${draft.id}/details`, 'PUT', { name: body.name, note: body.note })
-      else if (draft.id) await api(`case-sets/${draft.id}`, 'PUT', body)
-      else await api('case-sets', 'POST', body)
+      else {
+        // Keep each model call in its own request so large sets can resume after a timeout.
+        const pending = candidates.filter(item => item.texts && !item.prepared && body.positions.includes(item.position))
+        for (const [index, item] of pending.entries()) {
+          setPreparing(`Texte aufbereiten (${index + 1}/${pending.length}) …`)
+          await api(`runs/${body.run_id}/cases/${item.position}/prepare`, 'POST')
+        }
+        if (draft.id) await api(`case-sets/${draft.id}`, 'PUT', body)
+        else await api('case-sets', 'POST', body)
+      }
       onClose()
-    } catch (e) { setError(e instanceof Error ? e.message : 'Speichern fehlgeschlagen.') } finally { setBusy(false) }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Speichern fehlgeschlagen.') } finally { setPreparing(''); setBusy(false) }
   }
 
   async function saveLevels() {
@@ -230,7 +242,7 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
   }
 
   return <Page title={draft.id ? 'Fallset bearbeiten' : 'Neues Fallset'} description="Die Kriterien aus dem Studienvorschlag sind nur Orientierung. Ihr könnt jede Kombination abgeschlossener Fälle wählen."
-    actions={<><Button variant="outline" onClick={onClose}><ArrowLeft data-icon="inline-start" />Zurück</Button>{locked && <Button variant="outline" disabled={busy} onClick={saveLevels}>{savedLevels ? 'Gespeichert' : 'Schwierigkeit speichern'}</Button>}<Button disabled={busy || !draft.name.trim() || (!locked && !draft.positions.length)} onClick={save}>{locked ? 'Name und Beschreibung speichern' : 'Fallset speichern'}</Button></>}>
+    actions={<><Button variant="outline" onClick={onClose}><ArrowLeft data-icon="inline-start" />Zurück</Button>{locked && <Button variant="outline" disabled={busy} onClick={saveLevels}>{savedLevels ? 'Gespeichert' : 'Schwierigkeit speichern'}</Button>}<Button disabled={busy || !draft.name.trim() || (!locked && !draft.positions.length)} onClick={save}>{locked ? 'Name und Beschreibung speichern' : preparing || 'Fallset speichern'}</Button></>}>
     <ErrorBox error={error} />
     {locked && <Alert><AlertDescription>Für dieses Fallset gibt es Testläufe. Name, Beschreibung und Schwierigkeit bleiben bearbeitbar. Für eine andere Fallauswahl in der Übersicht „Kopieren“ wählen.</AlertDescription></Alert>}
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
@@ -239,8 +251,8 @@ function CaseSetEditor({ draft: initial, runs, onClose }: { draft: Draft; runs: 
           <Field><FieldLabel htmlFor="set-name">Name</FieldLabel><Input id="set-name" value={draft.name} maxLength={150} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="z. B. Hauptstudie Januar" /></Field>
           <Field><FieldLabel>Klassifikationslauf</FieldLabel><Select value={draft.run_id} disabled={locked} onValueChange={value => setDraft({ ...draft, run_id: value, positions: [], difficulty: {} })}><SelectTrigger aria-label="Klassifikationslauf"><SelectValue placeholder="Lauf wählen" /></SelectTrigger><SelectContent><SelectGroup>{runs.map(run => <SelectItem key={run.id} value={run.id}>{run.name} · {run.model} · {run.done} Ergebnisse · {run.owner}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>
           <Field><FieldLabel htmlFor="set-threshold">Konfidenzschwelle als Orientierung: {draft.threshold === null ? 'keine' : percent(draft.threshold)}</FieldLabel>
-            <div className="flex items-center gap-3"><Switch checked={draft.threshold !== null} disabled={locked} onCheckedChange={value => setDraft({ ...draft, threshold: value ? 0.8 : null })} aria-label="Schwelle verwenden" />
-              <Input id="set-threshold" type="range" min="0" max="100" step="1" disabled={locked || draft.threshold === null} value={Math.round((draft.threshold ?? 0.8) * 100)} onChange={e => setDraft({ ...draft, threshold: Number(e.target.value) / 100 })} /></div>
+            <div className="flex items-center gap-3"><Switch checked={draft.threshold !== null} disabled={locked} onCheckedChange={value => setDraft({ ...draft, threshold: value ? DEFAULT_THRESHOLD : null })} aria-label="Schwelle verwenden" />
+              <Input id="set-threshold" type="range" min="0" max="100" step="1" disabled={locked || draft.threshold === null} value={Math.round((draft.threshold ?? DEFAULT_THRESHOLD) * 100)} onChange={e => setDraft({ ...draft, threshold: Number(e.target.value) / 100 })} /></div>
             <FieldDescription>Bestimmt Filter, Vergleichswert und Vorschlag. Fälle darüber bleiben wählbar.</FieldDescription></Field>
           <Field><FieldLabel>Reihenfolge der Fälle</FieldLabel><Select value={draft.order_mode} disabled={locked} onValueChange={value => setDraft({ ...draft, order_mode: value as OrderMode })}><SelectTrigger aria-label="Reihenfolge der Fälle"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="random">Zufällig je Testlauf</SelectItem><SelectItem value="balanced">Ausbalanciertes Rotierschema (Williams-Design)</SelectItem></SelectGroup></SelectContent></Select>
             <FieldDescription>{draft.order_mode === 'balanced' ? `Jeder Fall steht in jeder Position gleich oft und folgt jedem anderen Fall gleich oft. P01 erhält Reihenfolge 1, P02 Reihenfolge 2 usw.; nach ${williams(draft.positions.length || 1).length} Teilnehmenden beginnt das Schema von vorn.` : 'Jeder Testlauf erhält eine eigene zufällige Reihenfolge.'}</FieldDescription></Field>
@@ -576,7 +588,7 @@ function RunDetail({ id }: { id: string }) {
           <TableRow><TableCell>Anmerkungen</TableCell><TableCell className="whitespace-normal">{questionnaire.comment || '–'}</TableCell></TableRow>
         </>}
       </TableBody>
-      {questionnaireBlocks('de').slice(1).map(block => {
+      {questionnaireBlocks('de', questionnaire.answers).slice(1).map(block => {
         const answers = questionnaire.answers[block.id]
         if (!answers) return null
         return <TableBody key={block.id}>

@@ -8,27 +8,22 @@ test('a participant opens an invitation and saves a study decision', async ({ pa
   }).trim()
 
   let preparations = 0
-  await page.route('**/api/study/me/cases/1/prepared-text', route => {
-    preparations++
-    return route.fulfill({ json: {
-      sources: { website: [{ kind: 'heading', text: 'Wir verkaufen Waren im Einzelhandel.' }] },
-      fallback: true,
-    } })
-  })
+  page.on('request', request => { if (request.url().endsWith('/prepared-text')) preparations++ })
 
   await page.goto(`/#study/?${new URLSearchParams({ code })}`)
   await expect(page.getByRole('textbox')).toHaveValue(code)
   await page.getByRole('button', { name: 'Weiter' }).click()
+  await expect(page.getByText('Willkommen zum Workshop')).toBeVisible()
   await page.getByRole('checkbox').check()
   await page.getByRole('button', { name: 'Studie starten' }).click()
 
   await expect(page.getByRole('heading', { name: 'E2E-Beispielbetrieb' })).toBeVisible()
-  await expect(page.getByText('Wir verkaufen Waren im Einzelhandel.')).toBeVisible()
-  expect(preparations).toBe(0)
-  await page.getByRole('tab', { name: 'Textfeld aufbereitet' }).click()
+  await expect(page.getByRole('tab', { name: 'Webseite', selected: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: /Texte|Textfeld aufbereitet/ })).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 4, name: 'Wir verkaufen Waren im Einzelhandel.' })).toBeVisible()
   await expect(page.getByText(/DeepSeek|Uni Mainz/)).toHaveCount(0)
-  expect(preparations).toBe(1)
+  await expect(page.getByText('Stellen Sie hier Ihre Frage an die KI.')).toBeVisible()
+  expect(preparations).toBe(0)
   await page.getByRole('radio', { name: 'Vorschlag bestätigen (G)' }).click()
   await page.getByRole('radiogroup', { name: 'Wie sicher sind Sie sich?' }).getByRole('radio', { name: '4', exact: true }).click()
   const rationale = page.getByLabel('Ihre Begründung', { exact: false })

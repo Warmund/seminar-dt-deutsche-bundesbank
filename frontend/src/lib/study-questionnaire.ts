@@ -13,11 +13,9 @@ const wording = {
     demandInstruction: 'Bezogen auf die Bearbeitung der 8 Fälle …',
     collaboration: 'Zusammenarbeit mit der KI',
     helpfulness: 'Nützlichkeit der Informationen',
-    helpfulnessQuestion: 'Wie hilfreich waren die folgenden Informationen für Ihre Entscheidungen?',
     prior: 'Vorwissen',
     open: 'Offene Fragen',
     agreement: ['stimme gar nicht zu', 'stimme voll zu'],
-    helpfulScale: ['gar nicht hilfreich', 'sehr hilfreich'],
     notUsed: 'nicht genutzt',
     block: 'Block',
     trust: 'Ich vertraue dem System.',
@@ -37,11 +35,9 @@ const wording = {
     demandInstruction: 'Thinking about the 8 cases you reviewed …',
     collaboration: 'Working with AI',
     helpfulness: 'Usefulness of the information',
-    helpfulnessQuestion: 'How helpful was the following information for your decisions?',
     prior: 'Prior experience',
     open: 'Open questions',
     agreement: ['strongly disagree', 'strongly agree'],
-    helpfulScale: ['not at all helpful', 'very helpful'],
     notUsed: 'not used',
     block: 'Block',
     trust: 'I trust the system.',
@@ -58,12 +54,12 @@ const wording = {
   },
 }
 
-export function questionnaireBlocks(language: Language): Block[] {
+export function questionnaireBlocks(language: Language, saved?: QuestionnaireDraft): Block[] {
   const t = wording[language]
   return [
     { id: 'tlx', title: t.demand, instruction: t.demandInstruction, questions: TLX_SCALES.map(id => ({ id, label: TLX[language][id].question })) },
     { id: 'collaboration', title: t.collaboration, questions: (['trust', 'rely', 'assess', 'usability'] as const).map(id => ({ id, label: t[id] })) },
-    { id: 'helpfulness', title: t.helpfulness, instruction: t.helpfulnessQuestion, questions: ['texts', 'images', 'tags', 'clues', 'proposal', 'confidence', 'chat'].map((id, i) => ({ id, label: t.sources[i] })) },
+    ...(saved?.helpfulness ? [{ id: 'helpfulness' as const, title: t.helpfulness, questions: ['texts', 'images', 'tags', 'clues', 'proposal', 'confidence', 'chat'].map((id, i) => ({ id, label: t.sources[i] })) }] : []),
     { id: 'prior_knowledge', title: t.prior, questions: [
       { id: 'classification', label: t.classification, options: ['no', 'rarely', 'regularly'].map((id, i) => [id, t.classificationOptions[i]]) },
       { id: 'chatbots', label: t.chatbots, options: ['never', 'less_than_monthly', 'monthly', 'weekly', 'daily'].map((id, i) => [id, t.chatbotOptions[i]]) },
@@ -73,6 +69,6 @@ export function questionnaireBlocks(language: Language): Block[] {
 }
 
 export function questionnaireLabels(language: Language) {
-  const { agreement, helpfulScale, notUsed, block } = wording[language]
-  return { agreement, helpfulScale, notUsed, block }
+  const { agreement, notUsed, block } = wording[language]
+  return { agreement, notUsed, block }
 }

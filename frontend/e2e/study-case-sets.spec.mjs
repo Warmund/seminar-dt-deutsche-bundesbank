@@ -20,6 +20,7 @@ test('Name und Beschreibung eines festgeschriebenen Fallsets bleiben bearbeitbar
 
   await page.goto('/#study-sets')
   await page.getByRole('button', { name: 'Bearbeiten', exact: true }).click()
+  await expect(page.locator('#set-threshold')).toHaveValue('80')
   await expect(page.getByRole('combobox', { name: 'Klassifikationslauf' })).toBeDisabled()
   await expect(page.getByRole('combobox', { name: 'Reihenfolge der Fälle' })).toBeDisabled()
   await page.getByLabel('Name', { exact: true }).fill('Neue Studie')
@@ -27,4 +28,6 @@ test('Name und Beschreibung eines festgeschriebenen Fallsets bleiben bearbeitbar
   await page.getByRole('button', { name: 'Name und Beschreibung speichern' }).click()
   await expect(page.getByText('Neue Studie', { exact: true })).toBeVisible()
   await expect(page.getByText('Neue Beschreibung', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Neues Fallset' }).click()
+  await expect(page.locator('#set-threshold')).toHaveValue('90')
 })

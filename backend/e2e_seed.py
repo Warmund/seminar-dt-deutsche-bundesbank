@@ -41,6 +41,11 @@ if __name__ == '__main__':
              Jsonb({'prediction': {'category': 'G', 'explanation': 'Einzelhandel'}, 'confidence': 0.8})),
         )
 
+        connection.execute(
+            'INSERT INTO study_prepared_texts(run_id, position, preparation) VALUES (%s, 0, %s)',
+            (run_id, Jsonb({'layout': {'website': [{'kind': 'heading', 'end': 1}]}, 'fallback': False})),
+        )
+
     with TestClient(app, headers={'Origin': os.environ['APP_ORIGIN']}) as client:
         client.post('/api/auth/login', json={'username': username, 'password': password}).raise_for_status()
         case_set = client.post('/api/study/admin/case-sets', json={

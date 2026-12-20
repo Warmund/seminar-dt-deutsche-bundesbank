@@ -48,6 +48,9 @@ def study(monkeypatch):
     prompts = []
 
     def fake_model(connection, user, model, prompt, content, clue=False):
+        import study_text
+        if prompt == study_text.PROMPT:
+            return None, '{"website":[{"kind":"heading","end":1}]}'
         prompts.append(prompt)
         return SimpleNamespace(model='test-model'), 'Antwort aus den Quellen.'
 
@@ -77,6 +80,15 @@ def test_full_study_flow(study, monkeypatch):
     assert admin.post('/api/study/admin/case-sets', json={**body, 'positions': [0, 0]}).status_code == 422
     assert admin.post('/api/study/admin/case-sets', json={**body, 'positions': [0, 9]}).status_code == 422
     case_set = admin.post('/api/study/admin/case-sets', json=body).json()
+    with study.db() as c:
+        assert c.execute('SELECT count(*) AS n FROM study_prepared_texts').fetchone()['n'] == 3
+    path = f'/api/study/admin/runs/{study.run_id}/cases/3/prepare'
+    with monkeypatch.context() as patch:
+        patch.delitem(main.app.dependency_overrides, admin_user)
+        patch.delitem(main.app.dependency_overrides, current_user)
+        assert person.post(path).status_code == 401
+    assert admin.post(path).status_code == 200
+    assert admin.post(path).status_code == 200
     updated = admin.put(f"/api/study/admin/case-sets/{case_set['id']}", json={**body, 'name': 'Hauptstudie', 'positions': [0, 1, 2, 3]})
     assert updated.status_code == 200 and updated.json()['positions'] == [0, 1, 2, 3]
 
@@ -123,34 +135,22 @@ def test_full_study_flow(study, monkeypatch):
     me = person.get('/api/study/me').json()
     assert me['status'] == 'running' and [c['rank'] for c in me['cases']] == [1, 2, 3, 4]
 
+    monkeypatch.setattr('study_text.prepare', lambda *args: pytest.fail('Unexpected live preparation'))
     # No reference information reaches the participant.
     for rank in range(1, 5):
         response = person.get(f'/api/study/me/cases/{rank}')
         assert response.status_code == 200
         data = response.json()
+        assert data['sources']['website'] == [{'kind': 'heading', 'text': data['texts']['website']}]
         assert 'reference' not in response.text and 'osm' not in data and data['images'] == {'satellite': False, 'osm': True}
         assert data['ai']['explanation'] == 'Begründung' and data['texts']['website'].startswith('Text')
     assert person.get('/api/study/me/cases/5').status_code == 404
     assert admin.get('/api/study/me').status_code == 401  # admin cookie jar has no participant token
 
-    # The first visit prepares the authorized source, and later visits use the same layout.
-    import study_text
-
-    def prepare(connection, model, parts):
-        assert model == 'gpt-5-mini'
-        return {'layout': {source: [{'kind': 'paragraph', 'end': len(fragments)}] for source, fragments in parts.items()},
-                'fallback': False}
-
+    # Previously opened clients can still request the saved layout.
     path = '/api/study/me/cases/1/prepared-text'
     assert admin.post(path).status_code == 401
-    with monkeypatch.context() as patch:
-        patch.setattr(study_text, 'prepare', prepare)
-        prepared = person.post(path)
-    original = person.get('/api/study/me/cases/1').json()['texts']['website']
-    assert prepared.status_code == 200 and prepared.json() == {
-        'sources': {'website': [{'kind': 'paragraph', 'text': original}]}, 'fallback': False,
-    }
-    assert person.post(path).json() == prepared.json()
+    assert person.post(path).json()['sources'] == person.get('/api/study/me/cases/1').json()['sources']
     assert person.post('/api/study/me/cases/5/prepared-text').status_code == 404
 
     # Time is summed per case over all visits, measured on the server.
@@ -221,8 +221,6 @@ def test_full_study_flow(study, monkeypatch):
     # Questionnaire blocks are validated, persisted in order and restored on reload.
     tlx = {'mental': 60, 'physical': 10, 'temporal': 40, 'performance': 30, 'effort': 50, 'frustration': 20}
     collaboration = {'trust': 4, 'rely': 3, 'assess': 2, 'usability': 4}
-    helpfulness = dict.fromkeys(('texts', 'images', 'tags', 'clues', 'proposal', 'confidence', 'chat'), 4)
-    helpfulness['clues'] = 'not_used'
     prior = {'classification': 'rarely', 'chatbots': 'weekly'}
     open_questions = {'helped': 'Die Bildquellen halfen.', 'followed': 'Ich habe die Begründungen geprüft.'}
 
@@ -235,8 +233,7 @@ def test_full_study_flow(study, monkeypatch):
     assert person.get('/api/study/me').json()['questionnaire_draft'] == {'tlx': tlx}
     assert save_block('open_questions', open_questions).status_code == 409
     assert save_block('collaboration', collaboration).status_code == 200
-    assert save_block('helpfulness', {**helpfulness, 'images': 6}).status_code == 422
-    assert save_block('helpfulness', helpfulness).status_code == 200
+    assert save_block('helpfulness', {}).status_code == 422
     assert save_block('prior_knowledge', prior).status_code == 200
     assert save_block('open_questions', open_questions).status_code == 200
     assert save_block('open_questions', open_questions).status_code == 409
@@ -260,7 +257,7 @@ def test_full_study_flow(study, monkeypatch):
     assert detail['session']['name'] == 'Testlauf' and detail['session']['participant_code'] == 'P01'
     assert detail['session']['accuracy'] == 0.75 and detail['questionnaire']['usability'] == 4
     assert detail['questionnaire']['answers'] == {
-        'tlx': tlx, 'usability': 4, 'collaboration': collaboration, 'helpfulness': helpfulness,
+        'tlx': tlx, 'usability': 4, 'collaboration': collaboration,
         'prior_knowledge': prior, 'open_questions': open_questions,
     }
     with study.db() as c:
@@ -273,7 +270,7 @@ def test_full_study_flow(study, monkeypatch):
     assert entries_csv.headers['content-type'].startswith('text/csv') and 'participant_code' in entries_csv.text and entries_csv.text.count('\n') == 5
     assert 'ai_wrong_hard' in entries_csv.text
     questionnaire_csv = admin.get('/api/study/admin/export', params={'kind': 'questionnaires'}).text
-    assert all(value in questionnaire_csv for value in ('tlx_mental', 'collaboration_trust', 'helpfulness_clues', 'not_used', 'prior_knowledge_chatbots', 'open_questions_helped', open_questions['helped']))
+    assert all(value in questionnaire_csv for value in ('tlx_mental', 'collaboration_trust', 'helpfulness_clues', 'prior_knowledge_chatbots', 'open_questions_helped', open_questions['helped']))
     assert len(admin.get('/api/study/admin/export', params={'all_sessions': True}).json()['sessions']) == 1
 
     # Aborting invalidates the participant's access; deleting removes all data of a test run.

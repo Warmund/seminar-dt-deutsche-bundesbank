@@ -10,6 +10,7 @@ export type Candidate = {
   confidence: number | null
   correct: boolean | null
   texts: number
+  prepared: boolean
   images: number
 }
 

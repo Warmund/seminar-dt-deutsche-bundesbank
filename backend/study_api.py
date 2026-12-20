@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import study_evaluation
+import study_text
 from auth import admin_user, origin_check
 from main import Connection, app
 
@@ -239,8 +240,9 @@ def case(rank: int, connection: StudyDB, session=Depends(participant)):
         raise HTTPException(409, 'not_started')
     entry = entry_for_rank(connection, session, rank)
     item = connection.execute(
-        "SELECT i.name, i.result, i.clues, i.snapshot, m.data->'tags' AS tags FROM classification_run_items i "
+        "SELECT i.name, i.result, i.clues, i.snapshot, p.preparation, m.data->'tags' AS tags FROM classification_run_items i "
         'JOIN classification_runs r ON r.id=i.run_id '
+        'LEFT JOIN study_prepared_texts p ON p.run_id=i.run_id AND p.position=i.position '
         'LEFT JOIN moneta_records m ON m.dataset_id=r.dataset_id AND m.osm_type=i.osm_type AND m.osm_id::text=i.osm_id '
         'WHERE i.run_id=%s AND i.position=%s', (session['run_id'], entry['position'])).fetchone()
     snapshot = item['snapshot'] or {}
@@ -249,7 +251,7 @@ def case(rank: int, connection: StudyDB, session=Depends(participant)):
     # Deliberately no reference class, no OSM id and no correctness information.
     return {
         'rank': rank, 'total': total, 'name': item['name'],
-        'texts': snapshot.get('texts', {}), 'tags': snapshot.get('tags', item['tags'] or {}),
+        'sources': prepared_sources(item), 'texts': snapshot.get('texts', {}), 'tags': snapshot.get('tags', item['tags'] or {}),
         'images': {kind: bool(((snapshot.get('images') or {}).get(kind) or {}).get('object_key')) for kind in ('satellite', 'osm')},
         'clues': {source: (clue or {}).get('text', '') for source, clue in (item['clues'] or {}).items()},
         'ai': {'code': prediction.get('category'), 'confidence': confidence(item['result']),
@@ -264,29 +266,46 @@ def case(rank: int, connection: StudyDB, session=Depends(participant)):
 
 @app.post('/api/study/me/cases/{rank}/prepared-text', dependencies=[Depends(origin_check)])
 def prepared_text(rank: int, connection: StudyDB, session=Depends(participant)):
-    import study_text
-
     if session['status'] != 'running':
         raise HTTPException(409, 'not_started' if session['status'] == 'created' else 'locked')
     entry = entry_for_rank(connection, session, rank)
-    key = (session['run_id'], entry['position'])
-    # One layout per stored case, even if several participants open it at once.
     item = connection.execute(
-        'SELECT i.snapshot, r.model FROM classification_run_items i JOIN classification_runs r ON r.id=i.run_id '
-        'WHERE i.run_id=%s AND i.position=%s FOR NO KEY UPDATE OF i', key,
-    ).fetchone()
+        'SELECT i.snapshot, p.preparation FROM classification_run_items i '
+        'LEFT JOIN study_prepared_texts p USING(run_id,position) WHERE i.run_id=%s AND i.position=%s',
+        (session['run_id'], entry['position'])).fetchone()
+    return {'sources': prepared_sources(item), 'fallback': (item['preparation'] or {}).get('fallback', False)}
+
+
+def prepared_sources(item):
     texts = (item['snapshot'] or {}).get('texts') or {}
-    if not texts:
-        return {'sources': {}, 'fallback': False}
-    parts = study_text.fragments(texts)
-    stored = connection.execute(
-        'SELECT preparation FROM study_prepared_texts WHERE run_id=%s AND position=%s', key,
-    ).fetchone()
-    preparation = stored['preparation'] if stored else study_text.prepare(connection, item['model'], parts)
-    if not stored:
+    if item['preparation']:
+        return study_text.source_blocks(study_text.fragments(texts), item['preparation']['layout'])
+    # Older sets can lack a layout. Never wait for a model during a study.
+    return {key: [{'kind': 'paragraph', 'text': text}] for key, text in texts.items()}
+
+
+def prepare_cases(connection, run_id, positions):
+    rows = connection.execute(
+        "SELECT i.position, i.snapshot, r.model FROM classification_run_items i JOIN classification_runs r ON r.id=i.run_id "
+        "WHERE i.run_id=%s AND i.position=ANY(%s) AND i.state='done' "
+        "AND NOT EXISTS (SELECT 1 FROM study_prepared_texts p WHERE p.run_id=i.run_id AND p.position=i.position) "
+        "ORDER BY i.position FOR NO KEY UPDATE OF i", (run_id, positions)).fetchall()
+    for item in rows:
+        texts = (item['snapshot'] or {}).get('texts') or {}
+        key = (run_id, item['position'])
+        # A concurrent administrator may have finished while we waited for the lock.
+        if not texts or connection.execute('SELECT 1 FROM study_prepared_texts WHERE run_id=%s AND position=%s', key).fetchone():
+            continue
+        preparation = study_text.prepare(connection, item['model'], study_text.fragments(texts))
         connection.execute('INSERT INTO study_prepared_texts (run_id,position,preparation) VALUES (%s,%s,%s)',
                            (*key, Jsonb(preparation)))
-    return {'sources': study_text.source_blocks(parts, preparation['layout']), 'fallback': preparation['fallback']}
+
+
+@app.post('/api/study/admin/runs/{run_id}/cases/{position}/prepare', dependencies=[Depends(origin_check), Depends(admin_user)])
+def prepare_case(run_id: uuid.UUID, position: int, connection: StudyDB):
+    validate_positions(connection, run_id, [position])
+    prepare_cases(connection, run_id, [position])
+    return {'ok': True}
 
 
 @app.get('/api/study/me/cases/{rank}/images/{kind}')
@@ -400,7 +419,6 @@ class Tlx(BaseModel):
 
 
 Rating = Annotated[int, Field(ge=1, le=5)]
-HelpRating = Rating | Literal['not_used']
 OpenAnswer = Annotated[str, Field(max_length=5000)]
 
 
@@ -413,16 +431,6 @@ class Collaboration(QuestionnaireAnswers):
     rely: Rating
     assess: Rating
     usability: Rating
-
-
-class Helpfulness(QuestionnaireAnswers):
-    texts: HelpRating
-    images: HelpRating
-    tags: HelpRating
-    clues: HelpRating
-    proposal: HelpRating
-    confidence: HelpRating
-    chat: HelpRating
 
 
 class PriorKnowledge(QuestionnaireAnswers):
@@ -445,11 +453,6 @@ class CollaborationBlock(QuestionnaireAnswers):
     answers: Collaboration
 
 
-class HelpfulnessBlock(QuestionnaireAnswers):
-    block: Literal['helpfulness']
-    answers: Helpfulness
-
-
 class PriorKnowledgeBlock(QuestionnaireAnswers):
     block: Literal['prior_knowledge']
     answers: PriorKnowledge
@@ -460,9 +463,9 @@ class OpenQuestionsBlock(QuestionnaireAnswers):
     answers: OpenQuestions
 
 
-QuestionnaireBlock = Annotated[TlxBlock | CollaborationBlock | HelpfulnessBlock | PriorKnowledgeBlock | OpenQuestionsBlock,
+QuestionnaireBlock = Annotated[TlxBlock | CollaborationBlock | PriorKnowledgeBlock | OpenQuestionsBlock,
                                Field(discriminator='block')]
-QUESTIONNAIRE_BLOCKS = ('tlx', 'collaboration', 'helpfulness', 'prior_knowledge', 'open_questions')
+QUESTIONNAIRE_BLOCKS = ('tlx', 'collaboration', 'prior_knowledge', 'open_questions')
 
 
 @app.put('/api/study/me/questionnaire', dependencies=[Depends(origin_check)])
@@ -505,7 +508,8 @@ def candidates(run_id: uuid.UUID, connection: StudyDB):
     if not connection.execute('SELECT 1 FROM classification_runs WHERE id=%s', (run_id,)).fetchone():
         raise HTTPException(404, 'Lauf nicht gefunden.')
     rows = connection.execute(
-        "SELECT position, name, osm_type, osm_id, reference, result, snapshot FROM classification_run_items WHERE run_id=%s AND state='done' ORDER BY position",
+        "SELECT i.position, i.name, i.osm_type, i.osm_id, i.reference, i.result, i.snapshot, p.position IS NOT NULL AS prepared "
+        "FROM classification_run_items i LEFT JOIN study_prepared_texts p USING(run_id,position) WHERE run_id=%s AND state='done' ORDER BY position",
         (run_id,)).fetchall()
     items = []
     for row in rows:
@@ -514,7 +518,7 @@ def candidates(run_id: uuid.UUID, connection: StudyDB):
         items.append({'position': row['position'], 'name': row['name'], 'osm': f"{row['osm_type']}_{row['osm_id']}",
                       'reference': row['reference'], 'ai_code': code, 'confidence': confidence(row['result']),
                       'correct': code == row['reference'] if row['reference'] in CODES else None,
-                      'texts': len(snapshot.get('texts') or {}),
+                      'texts': len(snapshot.get('texts') or {}), 'prepared': row['prepared'],
                       'images': sum(bool((v or {}).get('object_key')) for v in (snapshot.get('images') or {}).values())})
     return {'items': items}
 
@@ -605,9 +609,11 @@ def create_case_set(data: CaseSet, connection: StudyDB, user=Depends(admin_user)
     if not connection.execute('SELECT 1 FROM classification_runs WHERE id=%s', (data.run_id,)).fetchone():
         raise HTTPException(404, 'Lauf nicht gefunden.')
     validate_positions(connection, data.run_id, data.positions)
+    difficulty = clean_difficulty(data.positions, data.difficulty)
+    prepare_cases(connection, data.run_id, data.positions)
     return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,order_mode,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                               (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
-                               clean_difficulty(data.positions, data.difficulty), data.order_mode, user['id'])).fetchone()
+                               difficulty, data.order_mode, user['id'])).fetchone()
 
 
 @app.put('/api/study/admin/case-sets/{case_set_id}', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -620,9 +626,11 @@ def update_case_set(case_set_id: int, data: CaseSet, connection: StudyDB):
     if data.run_id != current['run_id'] and connection.execute('SELECT 1 FROM study_sessions WHERE case_set_id=%s', (case_set_id,)).fetchone():
         raise HTTPException(409, 'Der Lauf kann nach dem Anlegen von Testläufen nicht mehr gewechselt werden. Bitte ein neues Fallset anlegen.')
     validate_positions(connection, data.run_id, data.positions)
+    difficulty = clean_difficulty(data.positions, data.difficulty)
+    prepare_cases(connection, data.run_id, data.positions)
     return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, difficulty=%s, order_mode=%s, updated_at=now() WHERE id=%s RETURNING *',
                               (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
-                               clean_difficulty(data.positions, data.difficulty), data.order_mode, case_set_id)).fetchone()
+                               difficulty, data.order_mode, case_set_id)).fetchone()
 
 
 @app.put('/api/study/admin/case-sets/{case_set_id}/details', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -649,6 +657,7 @@ def copy_case_set(case_set_id: int, connection: StudyDB, user=Depends(admin_user
     current = connection.execute('SELECT * FROM study_case_sets WHERE id=%s', (case_set_id,)).fetchone()
     if not current:
         raise HTTPException(404, 'Fallset nicht gefunden.')
+    prepare_cases(connection, current['run_id'], current['positions'])
     name = (current['name'][:142] + ' (Kopie)')
     return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,order_mode,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                               (name, current['run_id'], current['positions'], current['threshold'], current['note'], Jsonb(current['difficulty']),
@@ -702,6 +711,8 @@ def add_session(connection, case_set_id, participant_code, language, created_by,
             "SELECT 1 FROM study_sessions WHERE case_set_id=%s AND lower(participant_code)=lower(%s) AND NOT pilot AND status <> 'aborted'",
             (case_set_id, participant_code)).fetchone():
         raise HTTPException(409, 'Dieser Teilnehmercode ist für das Fallset bereits vergeben.')
+    if invite_id is None:
+        prepare_cases(connection, case_set['run_id'], case_set['positions'])
     order_index = None
     if case_set['order_mode'] == 'balanced':
         existing = connection.execute('SELECT count(*) AS n FROM study_sessions WHERE case_set_id=%s AND NOT pilot', (case_set_id,)).fetchone()['n']
@@ -788,8 +799,10 @@ def invites(connection: StudyDB):
 
 @app.post('/api/study/admin/invites', status_code=201, dependencies=[Depends(origin_check)])
 def create_invite(data: NewInvite, connection: StudyDB, user=Depends(admin_user)):
-    if not connection.execute('SELECT 1 FROM study_case_sets WHERE id=%s', (data.case_set_id,)).fetchone():
+    case_set = connection.execute('SELECT run_id, positions FROM study_case_sets WHERE id=%s', (data.case_set_id,)).fetchone()
+    if not case_set:
         raise HTTPException(404, 'Fallset nicht gefunden.')
+    prepare_cases(connection, case_set['run_id'], case_set['positions'])
     code, hashed = new_access_code(connection)
     row = connection.execute('INSERT INTO study_invites(case_set_id,access_hash,access_code,language,created_by,name) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id',
                              (data.case_set_id, hashed, code, data.language, user['id'], data.name)).fetchone()
@@ -811,8 +824,12 @@ class InviteState(BaseModel):
 
 @app.post('/api/study/admin/invites/{invite_id}/active', dependencies=[Depends(origin_check), Depends(admin_user)])
 def set_invite_active(invite_id: int, data: InviteState, connection: StudyDB):
-    if not connection.execute('UPDATE study_invites SET active=%s WHERE id=%s RETURNING id', (data.active, invite_id)).fetchone():
+    invite = connection.execute('UPDATE study_invites SET active=%s WHERE id=%s RETURNING case_set_id', (data.active, invite_id)).fetchone()
+    if not invite:
         raise HTTPException(404, 'Mehrfach-Code nicht gefunden.')
+    if data.active:
+        case_set = connection.execute('SELECT run_id, positions FROM study_case_sets WHERE id=%s', (invite['case_set_id'],)).fetchone()
+        prepare_cases(connection, case_set['run_id'], case_set['positions'])
     return {'ok': True}
 
 
@@ -906,7 +923,8 @@ ENTRY_COLUMNS = ['participant_code', 'pilot', 'session_id', 'case_set_id', 'rank
                  'changes', 'rationale', 'first_shown_at', 'first_saved_at', 'last_saved_at']
 NEW_QUESTIONNAIRE_FIELDS = {
     'collaboration': tuple(key for key in Collaboration.model_fields if key != 'usability'),
-    'helpfulness': tuple(Helpfulness.model_fields),
+    # Retain export columns for questionnaires submitted before the workshop.
+    'helpfulness': ('texts', 'images', 'tags', 'clues', 'proposal', 'confidence', 'chat'),
     'prior_knowledge': tuple(PriorKnowledge.model_fields),
     'open_questions': tuple(OpenQuestions.model_fields),
 }
