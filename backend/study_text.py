@@ -15,9 +15,42 @@ PROMPT = (
     'For example, for a source called website with three fragments, a valid reply is '
     '{"website":[{"kind":"heading","end":1},{"kind":"paragraph","end":3}]}. '
     'Use a heading only where the original already contains one, and group related fragments into readable paragraphs. '
-    'Cover every fragment in order, even repetitions and navigation text. Do not copy, rewrite, translate, add or omit any text.'
+    'Cover every fragment in order. Never rewrite, translate or invent content. For website blocks only, optionally '
+    'include "navigation": a list of short, exact, unique substrings of this block containing only page controls, '
+    'menu links, social sharing links or cookie controls, e.g. ["Home | Login | LinkedIn"]. '
+    'Keep all factual information including products, services, locations, names, contact details, hours and links '
+    'mentioned in prose. Leave ambiguous text untouched.'
 )
 BOUNDARY = re.compile(r'(?<=[.!?])\s+|[\r\n]\s*')
+
+
+# Older layouts contain no navigation annotations. Match only recognizable controls and groups of links.
+CONTROL = re.compile(
+    r'(?<!\S)(?:Navigation überspringen|Zum (?:Haupt)?inhalt springen|Skip to (?:main )?content|'
+    r'Aller au contenu principal|Direkt (?:zum Inhalt|zur Hauptnavigation|zur Suche)|'
+    r'top of page|bottom of page|zurück nach oben)(?!\S)', re.I)
+LINK = (r'(?:Menü|Menu|Startseite|Home|Über uns|Kontakt|Impressum|Datenschutz(?:erklärung)?|'
+        r'Cookies?(?: Policy| akzeptieren| ablehnen| einstellen)?|Privacy Policy|Login|Suche|'
+        r'LinkedIn|Facebook|Instagram|YouTube|Twitter|Pinterest|TikTok)')
+LINKS = re.compile(rf'(?<!\S){LINK}(?:[\s|·•›»/]+{LINK})+(?!\S)', re.I)
+SINGLE_LINK = re.compile(rf'^[ \t]*{LINK}[ \t]*$', re.I | re.M)
+
+
+def clean_website(text, navigation):
+    original = text
+    if isinstance(navigation, list):
+        for label in navigation:
+            if not isinstance(label, str) or not 1 <= len(label) <= 300 or text.count(label) != 1:
+                continue
+            if re.search(r'[.!?@\d]', label) or not re.search(r'\b(?:home|menü|menu|navigation|login|anmelden|teilen|share|facebook|linkedin|instagram|cookies?|impressum|datenschutz|startseite|skip|weiterlesen)\b', label, re.I):
+                continue
+            before, after = text.split(label)
+            if (not before or before[-1].isspace()) and (not after or after[0].isspace()):
+                text = before.rstrip() + '\n' + after.lstrip()
+    text = CONTROL.sub(' ', text)
+    text = LINKS.sub('\n', text)
+    text = SINGLE_LINK.sub('', text)
+    return text if text == original else text.strip()
 
 
 def fragments(texts):
@@ -44,11 +77,16 @@ def source_blocks(parts, layout):
             end, kind = block.get('end'), block.get('kind')
             if type(end) is not int or not start < end <= len(text_parts) or kind not in ('heading', 'paragraph'):
                 raise ValueError('Invalid block boundary or kind')
-            blocks.append({'kind': kind, 'text': ''.join(text_parts[start:end])})
+            text = ''.join(text_parts[start:end])
+            if source == 'website':
+                text = clean_website(text, block.get('navigation'))
+            if text:
+                blocks.append({'kind': kind, 'text': text})
             start = end
         if start != len(text_parts):
             raise ValueError('Incomplete layout')
-        sources[source] = blocks
+        if blocks:
+            sources[source] = blocks
     return sources
 
 

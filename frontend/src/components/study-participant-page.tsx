@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowRight, Bot, Check, ChevronLeft, ChevronRight, Layers2, LoaderCircle, SendHorizontal } from 'lucide-react'
+import { ArrowRight, Bot, Check, Layers2, LoaderCircle, SendHorizontal } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -17,13 +17,14 @@ import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { INTRO, SECTION_CODES, TEXT, TLX, sectionName, type Language, type TlxScale } from '@/lib/study-i18n'
+import { osmRows } from '@/lib/study-osm'
 import { questionnaireBlocks, questionnaireLabels, type QuestionnaireDraft } from '@/lib/study-questionnaire'
 
 type Status = 'created' | 'running' | 'questionnaire' | 'completed'
 type Me = { participant_code: string; language: Language; status: Status; cases: { rank: number; name: string; decided: boolean }[]; total: number; questionnaire_draft?: QuestionnaireDraft }
 type ChatMessage = { question: string; answer: string; fallback?: 'quota' | 'rate_limit' | null }
 type CaseData = {
-  rank: number; total: number; name: string; texts: Record<string, string>; sources?: Record<string, StudyTextBlock[]>; tags: Record<string, unknown>
+  rank: number; total: number; name: string; sources: Record<string, StudyTextBlock[]>; tags: Record<string, unknown>
   images: Record<'satellite' | 'osm', boolean>; clues: Record<string, string>
   ai: { code: string | null; confidence: number | null; explanation: string; evidence: string[]; uncertainty: string }
   entry: { decision: string | null; final_code: string | null; certainty: number | null; rationale: string; messages: ChatMessage[] }
@@ -166,7 +167,10 @@ function ScaleButtons({ value, onChange, values, label, low, high, compact = fal
 
 function Cases({ me, language, onChanged, message }: { me: Me; language: Language; onChanged: () => Promise<void>; message: (e: unknown) => string }) {
   const t = TEXT[language]
-  const [rank, setRank] = useState(() => me.cases.find(item => !item.decided)?.rank ?? 1)
+  const missing = me.cases.filter(item => !item.decided)
+  const open = missing.length
+  const [selected, setRank] = useState(1)
+  const rank = missing.find(item => item.rank >= selected)?.rank ?? missing[0]?.rank
   const [data, setData] = useState<CaseData | null>(null)
   const [mode, setMode] = useState<'' | 'confirm' | 'correct'>('')
   const [code, setCode] = useState('')
@@ -176,15 +180,14 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   const [busy, setBusy] = useState(false)
   const [sending, setSending] = useState<{ rank: number; question: string } | null>(null)
   const chatHistory = useRef<HTMLDivElement>(null)
-  const pendingQuestion = sending?.rank === rank ? sending.question : null
+  const pendingQuestion = sending && sending.rank === rank ? sending.question : null
   const messageCount = data?.entry.messages.length ?? 0
   useEffect(() => {
     const history = chatHistory.current
     if (history) history.scrollTop = history.scrollHeight
   }, [rank, pendingQuestion, messageCount])
   const [error, setError] = useState('')
-  const [pending, setPending] = useState<number | 'finish' | null>(null)
-  const [finishOpen, setFinishOpen] = useState(false)
+  const [pending, setPending] = useState<number | null>(null)
   const rankRef = useRef(rank)
 
   const reset = useCallback((value: CaseData) => {
@@ -198,33 +201,37 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   useEffect(() => {
     let active = true
     rankRef.current = rank
+    if (!rank) return
     sendEvent('show', rank)
     setData(null)
     setError('')
     setQuestion('')
-    call<CaseData>(`me/cases/${rank}`).then(value => { if (active) { setData(value); reset(value) } }).catch(e => { if (active) setError(message(e)) })
+    call<CaseData>(`me/cases/${rank}`).then(value => {
+      if (active) { setData(value); reset(value) }
+    }).catch(e => {
+      if (!active) return
+      if (e instanceof StudyError && e.message === 'case_decided') void onChanged()
+      else setError(message(e))
+    })
     return () => { active = false }
-  }, [rank, reset, message])
+  }, [rank, reset, message, onChanged])
 
   useEffect(() => {
+    if (!rank) return
     const visibility = () => sendEvent(document.visibilityState === 'hidden' ? 'hide' : 'show', document.visibilityState === 'hidden' ? undefined : rankRef.current)
     const leave = () => sendEvent('hide')
     document.addEventListener('visibilitychange', visibility)
     window.addEventListener('pagehide', leave)
     return () => { document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pagehide', leave) }
-  }, [])
+  }, [rank])
 
   const finalCode = mode === 'confirm' ? data?.ai.code ?? '' : mode === 'correct' ? code : ''
   const saved = data?.entry
   const savedMode = saved?.final_code ? (saved.final_code === data?.ai.code ? 'confirm' : 'correct') : ''
   const dirty = !!data && (mode !== savedMode || finalCode !== (saved?.final_code ?? '') || certainty !== saved?.certainty || rationale.trim() !== (saved?.rationale ?? ''))
   const complete = !!finalCode && !!certainty && !!rationale.trim()
-  const missing = me.cases.filter(item => !item.decided)
-  const open = missing.length
-
-  function go(target: number | 'finish') {
-    if (dirty) { setPending(target); return }
-    if (target === 'finish') setFinishOpen(true)
+  function go(target: number) {
+    if (dirty) setPending(target)
     else setRank(target)
   }
 
@@ -234,17 +241,12 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
     setError('')
     try {
       await call(`me/cases/${rank}/decision`, 'POST', { final_code: finalCode, certainty, rationale: rationale.trim() })
-      setData(current => current?.rank === rank ? {
-        ...current,
-        entry: { ...current.entry, final_code: finalCode, certainty, rationale: rationale.trim(), decision: finalCode === current.ai.code ? 'confirmed' : 'corrected' },
-      } : current)
+      setData(null)
       await onChanged()
-      // Jump to the next open case (wrapping around); stay when all cases are decided.
-      const open = new Set(me.cases.filter(item => !item.decided && item.rank !== rank).map(item => item.rank))
-      const following = [...me.cases.map(item => item.rank).filter(item => item > rank), ...me.cases.map(item => item.rank).filter(item => item < rank)]
-      const target = following.find(item => open.has(item))
-      if (target) setRank(target)
-    } catch (e) { setError(message(e)) } finally { setBusy(false) }
+    } catch (e) {
+      if (e instanceof StudyError && e.message === 'case_decided') await onChanged()
+      else setError(message(e))
+    } finally { setBusy(false) }
   }
 
   async function ask() {
@@ -271,24 +273,29 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
     if (open > 0) return
     setBusy(true)
     setError('')
-    try { await call('me/finish-cases', 'POST'); setFinishOpen(false); await onChanged() } catch (e) { setFinishOpen(false); setError(message(e)) } finally { setBusy(false) }
+    try { await call('me/finish-cases', 'POST'); await onChanged() } catch (e) { setError(message(e)) } finally { setBusy(false) }
   }
 
   const total = me.cases.length
+  if (!open) return <Card className="mx-auto max-w-xl">
+    <CardHeader><CardTitle role="heading" aria-level={1}>{t.finishHint(0)}</CardTitle>
+      <CardDescription>{t.finishProgress(total, total)} {t.finishText}</CardDescription>
+    </CardHeader>
+    <CardContent>
+      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      <Button disabled={busy} onClick={finish}>{t.finish}<ArrowRight data-icon="inline-end" /></Button>
+    </CardContent>
+  </Card>
+  const locations = osmRows(data?.tags ?? {}, language)
   return <div className="flex flex-col gap-5">
     <div className="flex flex-col gap-3 rounded-xl border bg-card px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <p className="text-xs text-muted-foreground">{t.caseOf(rank, total)}</p>
         <h1 className="truncate text-lg font-semibold tracking-tight">{data?.name ?? me.cases.find(item => item.rank === rank)?.name}</h1>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" disabled={rank <= 1} onClick={() => go(rank - 1)}><ChevronLeft data-icon="inline-start" />{t.previous}</Button>
-        <Button variant="outline" disabled={rank >= total} onClick={() => go(rank + 1)}>{t.next}<ChevronRight data-icon="inline-end" /></Button>
-        <Button disabled={busy} onClick={() => open > 0 ? setFinishOpen(true) : go('finish')}><Check data-icon="inline-start" />{open > 0 ? t.reviewProgress : t.finish}</Button>
-      </div>
     </div>
     <nav aria-label={t.cases} className="flex flex-wrap items-center gap-2">
-      {me.cases.map(item => <Button key={item.rank} size="sm" variant={item.rank === rank ? 'default' : 'outline'} aria-current={item.rank === rank ? 'step' : undefined} onClick={() => item.rank !== rank && go(item.rank)} className="min-w-10">
+      {me.cases.map(item => <Button key={item.rank} disabled={busy || item.decided} size="sm" variant={item.rank === rank ? 'default' : 'outline'} aria-current={item.rank === rank ? 'step' : undefined} onClick={() => item.rank !== rank && go(item.rank)} className="min-w-10">
         {item.decided && <Check data-icon="inline-start" aria-label={t.decided} />}{item.rank}
       </Button>)}
       <span className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">{t.finishHint(open)}<Progress className="w-24" value={total ? ((total - open) / total) * 100 : 0} aria-label={t.decided} /></span>
@@ -307,10 +314,8 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
                 {Object.keys(data.clues).length > 0 && <TabsTrigger value="clues">{t.clues}</TabsTrigger>}
               </TabsList>
               <TabsContent value="texts" className="max-h-[65vh] overflow-y-auto pr-2">
-                {Object.entries(data.texts).map(([source, text]) => data.sources?.[source]
-                  ? <StudySourceText key={source} source={source} blocks={data.sources[source]} />
-                  : <StudySourceText key={source} source={source} text={text} />)}
-                {!Object.keys(data.texts).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
+                {Object.entries(data.sources).map(([source, blocks]) => <StudySourceText key={source} source={source} blocks={blocks} />)}
+                {!Object.keys(data.sources).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
               </TabsContent>
               <TabsContent value="images">
                 {(['satellite', 'osm'] as const).map(kind => <section key={kind} className="mt-4"><h3 className="font-medium">{kind === 'satellite' ? t.satellite : t.map}</h3>
@@ -318,7 +323,13 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
                 </section>)}
               </TabsContent>
               <TabsContent value="tags" className="max-h-[65vh] overflow-y-auto">
-                {Object.keys(data.tags).length ? <Table><TableBody>{Object.entries(data.tags).map(([key, value]) => <TableRow key={key}><TableCell>{key}</TableCell><TableCell className="whitespace-normal">{String(value)}</TableCell></TableRow>)}</TableBody></Table> : <p className="py-4 text-sm text-muted-foreground">{t.noTags}</p>}
+                <p className="py-3 text-sm text-muted-foreground">{t.tagsDescription}</p>
+                {locations.length ? <Table><TableBody>
+                  {locations.map(([label, value], index) => <TableRow key={index}>
+                    <TableCell className="whitespace-normal font-medium">{label}</TableCell>
+                    <TableCell className="whitespace-normal wrap-anywhere">{value}</TableCell>
+                  </TableRow>)}
+                </TableBody></Table> : <p className="py-4 text-sm text-muted-foreground">{t.noTags}</p>}
               </TabsContent>
               <TabsContent value="clues" className="max-h-[65vh] overflow-y-auto pr-2">
                 {Object.entries(data.clues).map(([source, text]) => <section className="mt-4" key={source}><h3 className="font-medium">{source}</h3><Markdown className="text-sm" text={text} /></section>)}
@@ -380,7 +391,8 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               {mode === 'correct' && <Field><FieldLabel>{t.classLabel}</FieldLabel><Select value={code} onValueChange={setCode}><SelectTrigger aria-label={t.classLabel}><SelectValue placeholder={t.chooseClass} /></SelectTrigger><SelectContent><SelectGroup>{SECTION_CODES.filter(item => item !== data.ai.code).map(item => <SelectItem key={item} value={item}>{item} · {sectionName(item, language)}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>}
               <Field><FieldLabel>{t.certainty}</FieldLabel><ScaleButtons value={certainty} onChange={setCertainty} values={[1, 2, 3, 4, 5]} label={t.certainty} low={t.certaintyLow} high={t.certaintyHigh} /></Field>
               <Field><FieldLabel htmlFor="study-rationale">{t.rationale}</FieldLabel><Textarea id="study-rationale" className="min-h-24" placeholder={t.rationaleHint} value={rationale} maxLength={5000} onChange={e => setRationale(e.target.value)} /></Field>
-              <Button disabled={busy || !complete || !dirty} onClick={save}>{t.save}</Button>
+              <p className="text-sm text-muted-foreground">{t.saveHint}</p>
+              <Button disabled={busy || !!sending || !complete || !dirty} onClick={save}>{t.save}</Button>
             </FieldGroup></CardContent>
           </Card>
         </div>
@@ -388,19 +400,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
     <Dialog open={pending !== null} onOpenChange={value => { if (!value) setPending(null) }}>
       <DialogContent showCloseButton={false}>
         <DialogHeader><DialogTitle>{t.discardTitle}</DialogTitle><DialogDescription>{t.discardText}</DialogDescription></DialogHeader>
-        <DialogFooter><Button variant="outline" onClick={() => setPending(null)}>{t.stay}</Button><Button variant="destructive" onClick={() => { const target = pending; setPending(null); if (data) reset(data); if (target === 'finish') setFinishOpen(true); else if (target !== null) setRank(target) }}>{t.discard}</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-    <Dialog open={finishOpen} onOpenChange={setFinishOpen}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>{t.finishTitle}</DialogTitle><DialogDescription>{t.finishProgress(total - open, total)} {open === 0 && t.finishText}</DialogDescription></DialogHeader>
-        {open > 0 && <div className="text-sm">
-          <p>{t.finishMissing}</p>
-          <ul className="mt-1 max-h-48 list-disc overflow-y-auto pl-5">
-            {missing.map(item => <li key={item.rank}>{item.rank}. {item.name}</li>)}
-          </ul>
-        </div>}
-        <DialogFooter><Button variant="outline" onClick={() => setFinishOpen(false)}>{t.backToCases}</Button><Button disabled={open > 0 || busy} onClick={finish}>{t.finish}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => setPending(null)}>{t.stay}</Button><Button variant="destructive" onClick={() => { const target = pending; setPending(null); if (data) reset(data); if (target !== null) setRank(target) }}>{t.discard}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>

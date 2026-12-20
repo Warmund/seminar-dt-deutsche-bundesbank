@@ -37,13 +37,13 @@ if __name__ == '__main__':
         connection.execute(
             'INSERT INTO classification_run_items(run_id, position, osm_type, osm_id, name, reference, snapshot, state, result) '
             "VALUES (%s, 0, 'way', 100, 'E2E-Beispielbetrieb', 'G', %s, 'done', %s)",
-            (run_id, Jsonb({'texts': {'website': 'Wir verkaufen Waren im Einzelhandel.'}}),
+            (run_id, Jsonb({'texts': {'website': 'Home LinkedIn Wir verkaufen Waren im Einzelhandel. Impressum Datenschutz'}}),
              Jsonb({'prediction': {'category': 'G', 'explanation': 'Einzelhandel'}, 'confidence': 0.8})),
         )
 
         connection.execute(
             'INSERT INTO study_prepared_texts(run_id, position, preparation) VALUES (%s, 0, %s)',
-            (run_id, Jsonb({'layout': {'website': [{'kind': 'heading', 'end': 1}]}, 'fallback': False})),
+            (run_id, Jsonb({'layout': {'website': [{'kind': 'heading', 'end': 2}]}, 'fallback': False})),
         )
 
     with TestClient(app, headers={'Origin': os.environ['APP_ORIGIN']}) as client:

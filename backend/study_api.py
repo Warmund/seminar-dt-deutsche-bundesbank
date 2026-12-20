@@ -159,6 +159,8 @@ def entry_for_rank(connection, session, rank):
     entry = connection.execute('SELECT * FROM study_entries WHERE session_id=%s AND rank=%s', (session['id'], rank)).fetchone()
     if not entry:
         raise HTTPException(404, 'case_not_found')
+    if entry['final_code'] is not None:
+        raise HTTPException(409, 'case_decided')
     return entry
 
 
@@ -281,7 +283,8 @@ def prepared_sources(item):
     if item['preparation']:
         return study_text.source_blocks(study_text.fragments(texts), item['preparation']['layout'])
     # Older sets can lack a layout. Never wait for a model during a study.
-    return {key: [{'kind': 'paragraph', 'text': text}] for key, text in texts.items()}
+    return study_text.source_blocks({key: [text] for key, text in texts.items()},
+                                    {key: [{'kind': 'paragraph', 'end': 1}] for key in texts})
 
 
 def prepare_cases(connection, run_id, positions):
@@ -360,6 +363,8 @@ def decide(rank: int, data: Decision, connection: StudyDB, session=Depends(parti
     row = locked_session(connection, session)
     entry = entry_for_rank(connection, row, rank)
     result = connection.execute('SELECT result FROM classification_run_items WHERE run_id=%s AND position=%s', (row['run_id'], entry['position'])).fetchone()['result']
+    if row['current_position'] == entry['position']:
+        close_interval(connection, row)
     decision = 'confirmed' if data.final_code == ai_code(result) else 'corrected'
     connection.execute(
         'UPDATE study_entries SET decision=%s, final_code=%s, certainty=%s, rationale=%s, '

@@ -212,8 +212,12 @@ def test_full_study_flow(study, monkeypatch):
         final = reference if position == 1 else ai
         result = person.post(f'/api/study/me/cases/{rank}/decision', json={'final_code': final, 'certainty': 5 if final == reference else 2, 'rationale': 'Quellen geprüft'})
         assert result.json()['decision'] == ('corrected' if final != ai else 'confirmed')
-    first_rank = next(rank for rank, position in order.items() if position == 0)
-    person.post(f'/api/study/me/cases/{first_rank}/decision', json={'final_code': 'G', 'certainty': 4, 'rationale': 'Nochmals geprüft'})
+        path = f'/api/study/me/cases/{rank}'
+        assert person.get(path).status_code == 409
+        assert person.post(path + '/prepared-text').status_code == 409
+        assert person.post(path + '/chat', json={'question': 'Why?'}).status_code == 409
+        assert person.post('/api/study/me/events', json={'action': 'show', 'rank': rank}).status_code == 409
+        assert person.post(path + '/decision', json={'final_code': 'G', 'certainty': 4, 'rationale': 'Retry'}).status_code == 409
     assert person.post('/api/study/me/finish-cases').status_code == 200
     assert person.post('/api/study/me/cases/1/decision', json={'final_code': 'A', 'certainty': 1, 'rationale': 'x'}).status_code == 409
     assert person.get('/api/study/me').json()['status'] == 'questionnaire'
@@ -245,7 +249,7 @@ def test_full_study_flow(study, monkeypatch):
     metrics = evaluation['metrics']
     assert metrics['sessions'] == 1 and metrics['decisions'] == 4
     assert metrics['outcomes'] == {'confirmed': 2, 'harmed': 0, 'detected': 1, 'adopted': 1, 'other_wrong': 0}
-    assert metrics['groups']['ai_wrong']['human_correct'] == 1 and metrics['groups']['final_correct']['certainty_normalized']['mean'] == pytest.approx(11 / 12)
+    assert metrics['groups']['ai_wrong']['human_correct'] == 1 and metrics['groups']['final_correct']['certainty_normalized']['mean'] == 1.0
     assert metrics['groups']['final_wrong']['certainty_normalized']['mean'] == 0.25
     assert metrics['questionnaire']['raw_tlx']['mean'] == pytest.approx(35)
     cells = {(c['ai'], c['difficulty']): c for c in metrics['cells']}
@@ -262,7 +266,7 @@ def test_full_study_flow(study, monkeypatch):
     }
     with study.db() as c:
         assert c.execute('SELECT questionnaire_draft FROM study_sessions WHERE id=%s', (session_id,)).fetchone()['questionnaire_draft'] == {}
-    assert next(e for e in detail['entries'] if e['position'] == 0)['changes'] == 1
+    assert next(e for e in detail['entries'] if e['position'] == 0)['changes'] == 0
     assert [e['action'] for e in detail['events']][:3] == ['created', 'access', 'start']
     started, = [e for e in detail['events'] if e['action'] == 'start']
     assert started['data'] == {'consent': True, 'consent_version': '2026-12-09'}
