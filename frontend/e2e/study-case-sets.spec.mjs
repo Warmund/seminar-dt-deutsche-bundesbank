@@ -4,7 +4,7 @@ test('Name und Beschreibung eines festgeschriebenen Fallsets bleiben bearbeitbar
   const run = { id: 'cf0a1cbe-a75e-4360-98ab-d203fac09077', name: 'Klassifikationslauf', model: 'Testmodell', done: 1, total: 1, owner: 'Admin' }
   let caseSet = {
     id: 1, name: 'Studie', note: 'Bisherige Beschreibung', run_id: run.id, run_name: run.name, model: run.model,
-    positions: [0], threshold: 0.8, difficulty: {}, order_mode: 'balanced', locked: true, sessions: 1,
+    positions: [0], threshold: 0.8, difficulty: {}, order_mode: 'balanced', intro: 'pretest', locked: true, sessions: 1,
   }
   await page.route('**/api/auth/me', route => route.fulfill({ json: { username: 'admin', is_admin: true } }))
   await page.route('**/api/study/admin/case-sets', route => route.fulfill({ json: { items: [caseSet] } }))

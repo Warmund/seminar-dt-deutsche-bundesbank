@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ZoomableImage } from '@/components/zoomable-image'
 import { StudySourceText, type StudyTextBlock } from '@/components/study-source-text'
@@ -16,18 +16,18 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { INTRO, SECTION_CODES, TEXT, TLX, sectionName, type Language, type TlxScale } from '@/lib/study-i18n'
+import { INTRO, SECTION_CODES, TEXT, TLX, USEFUL_SOURCES, sectionName, type IntroVariant, type Language, type TlxScale, type UsefulSource } from '@/lib/study-i18n'
 import { osmRows } from '@/lib/study-osm'
 import { questionnaireBlocks, questionnaireLabels, type QuestionnaireDraft } from '@/lib/study-questionnaire'
 
 type Status = 'created' | 'running' | 'questionnaire' | 'completed'
-type Me = { participant_code: string; language: Language; status: Status; cases: { rank: number; name: string; decided: boolean }[]; total: number; questionnaire_draft?: QuestionnaireDraft }
+type Me = { participant_code: string; language: Language; status: Status; intro: IntroVariant; cases: { rank: number; name: string; decided: boolean }[]; total: number; questionnaire_draft?: QuestionnaireDraft }
 type ChatMessage = { question: string; answer: string; fallback?: 'quota' | 'rate_limit' | null }
 type CaseData = {
   rank: number; total: number; name: string; sources: Record<string, StudyTextBlock[]>; tags: Record<string, unknown>
   images: Record<'satellite' | 'osm', boolean>; clues: Record<string, string>
   ai: { code: string | null; confidence: number | null; explanation: string; evidence: string[]; uncertainty: string }
-  entry: { decision: string | null; final_code: string | null; certainty: number | null; rationale: string; messages: ChatMessage[] }
+  entry: { decision: string | null; final_code: string | null; certainty: number | null; useful_sources: UsefulSource[] | null; rationale: string; messages: ChatMessage[] }
 }
 
 class StudyError extends Error {
@@ -85,7 +85,7 @@ export function StudyParticipantPage() {
   if (loading) return <main className="flex min-h-svh items-center justify-center" role="status"><LoaderCircle aria-hidden="true" className="size-8 animate-spin text-muted-foreground" /><span className="sr-only">{t.loading}</span></main>
   if (!me) return <CodeForm language={language} initialError={error} onDone={refresh} message={message} />
   const side = <Badge variant="outline">{t.participant}: {me.participant_code}</Badge>
-  if (me.status === 'created') return <Shell language={language} side={side}><Intro language={language} total={me.total} onStart={async () => { await call('me/start', 'POST', { consent: true }); await refresh() }} message={message} /></Shell>
+  if (me.status === 'created') return <Shell language={language} side={side}><Intro language={language} variant={me.intro} participantCode={me.participant_code} total={me.total} onStart={async () => { await call('me/start', 'POST', { consent: true }); await refresh() }} message={message} /></Shell>
   if (me.status === 'running') return <Shell language={language} side={side}><Cases me={me} language={language} onChanged={refresh} message={message} /></Shell>
   if (me.status === 'questionnaire') return <Shell language={language} side={side}><QuestionnaireForm initial={me.questionnaire_draft} language={language} onDone={refresh} message={message} /></Shell>
   return <Shell language={language} side={side}><Card className="mx-auto mt-12 max-w-xl"><CardHeader><CardTitle role="heading" aria-level={1}>{t.doneTitle}</CardTitle><CardDescription>{t.doneText}</CardDescription></CardHeader></Card></Shell>
@@ -117,13 +117,13 @@ function CodeForm({ language, initialError, onDone, message }: { language: Langu
   </div>
 }
 
-function Intro({ language, total, onStart, message }: {
-  language: Language; total: number; onStart: () => Promise<void>; message: (e: unknown) => string
+function Intro({ language, variant, participantCode, total, onStart, message }: {
+  language: Language; variant: IntroVariant; participantCode: string; total: number; onStart: () => Promise<void>; message: (e: unknown) => string
 }) {
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const intro = INTRO[language]
+  const intro = INTRO[language](variant, total)
 
   async function start() {
     if (!consent || busy) return
@@ -133,12 +133,17 @@ function Intro({ language, total, onStart, message }: {
   }
 
   return <Card className="mx-auto mt-8 max-w-3xl">
-    <CardHeader><CardTitle role="heading" aria-level={1} className="text-xl">{intro.title}</CardTitle></CardHeader>
+    <CardHeader><CardTitle role="heading" aria-level={1} className="text-xl">{intro.title}</CardTitle><CardDescription>{TEXT[language].participant}: {participantCode}</CardDescription></CardHeader>
     <CardContent className="flex flex-col gap-5 text-sm leading-relaxed">
-      <section><h2 className="mb-1 font-semibold">{intro.purposeHeading}</h2><p>{intro.purpose}</p></section>
+      <section><h2 className="mb-1 font-semibold">{intro.purposeHeading}</h2><Markdown text={`${intro.purpose}\n\n${intro.term}`} /></section>
+      <section>
+        <h2 className="mb-1 font-semibold">{intro.viewHeading}</h2>
+        <Markdown text={intro.view.map(text => `- ${text}`).join('\n')} />
+      </section>
       <section>
         <h2 className="mb-1 font-semibold">{intro.flowHeading}</h2>
-        <ol className="list-decimal space-y-1 pl-5">{intro.flow(total).map(text => <li key={text}>{text}</li>)}</ol>
+        <ol className="list-decimal space-y-1 pl-5">{intro.flow.map(text => <li key={text}>{text}</li>)}</ol>
+        <p className="mt-2">{intro.duration}</p>
       </section>
       <section>
         <h2 className="mb-1 font-semibold">{intro.guideHeading}</h2>
@@ -175,6 +180,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   const [mode, setMode] = useState<'' | 'confirm' | 'correct'>('')
   const [code, setCode] = useState('')
   const [certainty, setCertainty] = useState<number | null>(null)
+  const [useful, setUseful] = useState<UsefulSource[]>([])
   const [rationale, setRationale] = useState('')
   const [question, setQuestion] = useState('')
   const [busy, setBusy] = useState(false)
@@ -195,6 +201,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
     setMode(final ? (final === value.ai.code ? 'confirm' : 'correct') : '')
     setCode(final && final !== value.ai.code ? final : '')
     setCertainty(value.entry.certainty)
+    setUseful(value.entry.useful_sources ?? [])
     setRationale(value.entry.rationale)
   }, [])
 
@@ -228,8 +235,14 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
   const finalCode = mode === 'confirm' ? data?.ai.code ?? '' : mode === 'correct' ? code : ''
   const saved = data?.entry
   const savedMode = saved?.final_code ? (saved.final_code === data?.ai.code ? 'confirm' : 'correct') : ''
-  const dirty = !!data && (mode !== savedMode || finalCode !== (saved?.final_code ?? '') || certainty !== saved?.certainty || rationale.trim() !== (saved?.rationale ?? ''))
-  const complete = !!finalCode && !!certainty && !!rationale.trim()
+  const dirty = !!data && (mode !== savedMode || finalCode !== (saved?.final_code ?? '') || certainty !== saved?.certainty || useful.join() !== (saved?.useful_sources ?? []).join() || rationale.trim() !== (saved?.rationale ?? ''))
+  const complete = !!finalCode && !!certainty && useful.length > 0 && !!rationale.trim()
+  // "None of these" excludes every other answer.
+  function toggleSource(source: UsefulSource) {
+    setUseful(current => current.includes(source) ? current.filter(item => item !== source)
+      : source === 'none' ? ['none']
+        : USEFUL_SOURCES.filter(item => item !== 'none' && (item === source || current.includes(item))))
+  }
   function go(target: number) {
     if (dirty) setPending(target)
     else setRank(target)
@@ -240,7 +253,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
     setBusy(true)
     setError('')
     try {
-      await call(`me/cases/${rank}/decision`, 'POST', { final_code: finalCode, certainty, rationale: rationale.trim() })
+      await call(`me/cases/${rank}/decision`, 'POST', { final_code: finalCode, certainty, useful_sources: useful, rationale: rationale.trim() })
       setData(null)
       await onChanged()
     } catch (e) {
@@ -314,7 +327,7 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
                 {Object.keys(data.clues).length > 0 && <TabsTrigger value="clues">{t.clues}</TabsTrigger>}
               </TabsList>
               <TabsContent value="texts" className="max-h-[65vh] overflow-y-auto pr-2">
-                {Object.entries(data.sources).map(([source, blocks]) => <StudySourceText key={source} source={source} blocks={blocks} />)}
+                {Object.entries(data.sources).map(([source, blocks]) => <StudySourceText key={source} source={source} title={source === 'website' ? t.website : undefined} blocks={blocks} />)}
                 {!Object.keys(data.sources).length && <p className="py-4 text-sm text-muted-foreground">{t.noTexts}</p>}
               </TabsContent>
               <TabsContent value="images">
@@ -390,6 +403,14 @@ function Cases({ me, language, onChanged, message }: { me: Me; language: Languag
               </div>
               {mode === 'correct' && <Field><FieldLabel>{t.classLabel}</FieldLabel><Select value={code} onValueChange={setCode}><SelectTrigger aria-label={t.classLabel}><SelectValue placeholder={t.chooseClass} /></SelectTrigger><SelectContent><SelectGroup>{SECTION_CODES.filter(item => item !== data.ai.code).map(item => <SelectItem key={item} value={item}>{item} · {sectionName(item, language)}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>}
               <Field><FieldLabel>{t.certainty}</FieldLabel><ScaleButtons value={certainty} onChange={setCertainty} values={[1, 2, 3, 4, 5]} label={t.certainty} low={t.certaintyLow} high={t.certaintyHigh} /></Field>
+              <FieldSet>
+                <FieldLegend variant="label">{t.usefulQuestion}</FieldLegend>
+                <FieldDescription>{t.usefulHint}</FieldDescription>
+                <FieldGroup data-slot="checkbox-group" className="gap-3">{USEFUL_SOURCES.map(source => <Field key={source} orientation="horizontal">
+                  <Checkbox id={`useful-${source}`} checked={useful.includes(source)} onCheckedChange={() => toggleSource(source)} />
+                  <FieldLabel htmlFor={`useful-${source}`} className="font-normal">{t.usefulSources[source]}</FieldLabel>
+                </Field>)}</FieldGroup>
+              </FieldSet>
               <Field><FieldLabel htmlFor="study-rationale">{t.rationale}</FieldLabel><Textarea id="study-rationale" className="min-h-24" placeholder={t.rationaleHint} value={rationale} maxLength={5000} onChange={e => setRationale(e.target.value)} /></Field>
               <p className="text-sm text-muted-foreground">{t.saveHint}</p>
               <Button disabled={busy || !!sending || !complete || !dirty} onClick={save}>{t.save}</Button>

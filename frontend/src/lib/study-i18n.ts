@@ -24,60 +24,92 @@ export function sectionName(code: string | null | undefined, language: Language)
   return index >= 0 ? SECTIONS[language][index] : ''
 }
 
+export type IntroVariant = 'pretest' | 'workshop'
+
+// Wording from section 7 of the study design (19.12.2026). `**` marks bold text.
 export const INTRO = {
-  de: {
-    title: 'Willkommen zum Workshop',
-    purposeHeading: 'Worum geht es?',
-    purpose: 'In diesem Workshop testen Sie einen Prototyp aus dem Seminar „Digitale Transformation“. Ein KI-Sprachmodell schlägt vor, zu welchem Wirtschaftszweig (NACE-Abschnitt) ein Unternehmen gehört, und Menschen prüfen diese Vorschläge. Wir möchten verstehen, wie diese Zusammenarbeit abläuft, welche Informationen Ihnen helfen und wie Sie mit den Vorschlägen umgehen. Bewertet wird der Prototyp, nicht Sie. Fachwissen ist nicht nötig.',
-    flowHeading: 'So läuft die Sitzung ab (ca. 40 Minuten)',
-    flow: (total: number) => [
-      `Sie prüfen nacheinander ${total} Unternehmen. Links sehen Sie die verfügbaren Informationen: Texte, Bilder, Ortsangaben aus OSM und Hinweise. Rechts sehen Sie den Vorschlag der KI mit Begründung und Konfidenzwert.`,
-      'Bestätigen Sie den Vorschlag oder wählen Sie einen anderen Abschnitt. Geben Sie an, wie sicher Sie sich sind (1 = sehr unsicher, 5 = sehr sicher), begründen Sie Ihre Entscheidung in ein bis zwei Sätzen und klicken Sie auf „Entscheidung speichern“.',
-      'Sie können der KI jederzeit Rückfragen stellen.',
-      'Sie können zwischen offenen Fällen wechseln. Sobald Sie eine Entscheidung speichern, ist der Fall abgeschlossen.',
-      'Danach folgt ein kurzer Fragebogen (ca. 6 Minuten).',
-    ],
-    guideHeading: 'Hinweise zur Bearbeitung',
-    guide: [
-      'Nutzen Sie bitte nur die Informationen in der Anwendung und recherchieren Sie nicht im Internet.',
-      'Die Vorschläge der KI können falsch sein. Der Konfidenzwert ist die eigene Einschätzung des Modells, wie sicher es sich ist.',
-      'Es gibt kein Zeitlimit. Arbeiten Sie so, wie Sie es bei einer echten Prüfung tun würden.',
-      'Bei technischen Problemen wenden Sie sich an die Workshop-Moderation. Zu den Fällen selbst kann die Moderation keine Hinweise geben.',
-      'Bitte besprechen Sie die Fälle erst, wenn alle Teilnehmenden fertig sind.',
-    ],
-    privacyHeading: 'Datenschutz',
-    privacy: 'Wir speichern keine Namen, sondern nur Ihren Teilnehmercode. Gespeichert werden Ihre Entscheidungen, Ihre Sicherheit, Ihre Begründungen, Ihre Rückfragen an die KI mit den Antworten, die Bearbeitungszeit und Ihre Antworten im Fragebogen. Ton und Bild werden nicht aufgezeichnet. Ihre Rückfragen werden zur Beantwortung an den Anbieter des Sprachmodells übermittelt; bitte geben Sie dort keine persönlichen Daten ein. Die Daten werden nur für die Seminararbeit verwendet, zusammengefasst ausgewertet und nach Abgabe der Seminararbeit am 01.02.2027 gelöscht.',
-    voluntaryHeading: 'Freiwilligkeit',
-    voluntary: 'Ihre Teilnahme ist freiwillig und hat keinen Einfluss auf Ihre Bewertung im Seminar. Sie können die Sitzung jederzeit ohne Angabe von Gründen abbrechen; wenden Sie sich dazu an die Moderation. Auf Wunsch löschen wir Ihre bis dahin gespeicherten Angaben.',
-    consent: 'Ich habe die Hinweise gelesen und bin mit der Teilnahme und der Speicherung meiner Angaben einverstanden.',
+  de: (variant: IntroVariant, total: number) => {
+    const workshop = variant === 'workshop'
+    return {
+      title: 'Willkommen zur Nutzerstudie',
+      purposeHeading: 'Worum geht es?',
+      purpose: 'Im Seminar „Digitale Transformation“ der Frankfurt University of Applied Sciences entwickeln wir einen Prototyp: Ein KI-Sprachmodell schlägt vor, zu welchem Wirtschaftszweig ein Unternehmen gehört, und Menschen prüfen diese Vorschläge. Wir möchten verstehen, wie diese Zusammenarbeit abläuft, welche Informationen Ihnen helfen und wie Sie mit den Vorschlägen umgehen. Bewertet wird das System, nicht Sie.' + (workshop ? '' : ' Fachwissen ist nicht nötig.'),
+      term: 'Mit **Wirtschaftszweig** ist hier der NACE-Abschnitt gemeint, also die oberste Ebene der Klassifikation, gekennzeichnet durch einen Buchstaben (z. B. C = Verarbeitendes Gewerbe, I = Gastgewerbe).',
+      viewHeading: 'Was Sie sehen',
+      view: [
+        '**Links** die Informationen zum Unternehmen: **Webinhalte**, also Texte aus öffentlichen Quellen (z. B. Website, Wikipedia); **Bilder**, z. B. Satellitenbilder des Standorts; **Ortsangaben aus OSM** (OpenStreetMap-Tags), also Merkmale, mit denen der Ort in der frei zugänglichen Karte OpenStreetMap beschrieben ist.',
+        '**Rechts** den Vorschlag der KI mit Begründung und Konfidenzwert sowie ein Feld für Rückfragen an die KI.',
+      ],
+      flowHeading: 'So läuft die Sitzung ab',
+      flow: [
+        `Sie prüfen nacheinander ${total} Unternehmen.`,
+        'Übernehmen Sie den vorgeschlagenen Wirtschaftszweig oder wählen Sie einen anderen aus der Liste.',
+        'Geben Sie an, wie sicher Sie sich sind (1 = sehr unsicher, 5 = sehr sicher), welche Quellen für Ihre Entscheidung am nützlichsten waren (Mehrfachauswahl möglich), und begründen Sie Ihre Entscheidung in ein bis zwei Sätzen. Erst wenn alle Angaben gemacht sind, lässt sich „Entscheidung speichern“ anklicken.',
+        'Sie können der KI jederzeit Rückfragen stellen.',
+        'Nach dem Speichern geht es zum nächsten Fall. Gespeicherte Entscheidungen lassen sich nicht mehr ändern.',
+        `Nach dem ${total}. Fall folgt ein Fragebogen (ca. 8–10 Minuten).`,
+      ],
+      duration: workshop ? 'Für Fälle und Fragebogen ist ausreichend Zeit eingeplant.' : 'Insgesamt dauert die Teilnahme etwa 45 bis 60 Minuten.',
+      guideHeading: 'Hinweise zur Bearbeitung',
+      guide: [
+        'Nutzen Sie bitte nur die Informationen in der Anwendung und recherchieren Sie nicht im Internet.',
+        'Die Vorschläge der KI können falsch sein. Der Konfidenzwert ist die eigene Einschätzung des Modells, wie sicher es sich ist.',
+        'Es gibt kein Zeitlimit. Arbeiten Sie so, wie Sie es bei einer echten Prüfung tun würden.',
+        ...(workshop ? [
+          'Bei technischen Problemen hilft Ihnen das Teammitglied neben Ihnen. Zu den Fällen selbst können wir keine Hinweise geben.',
+          'Bitte tauschen Sie sich während der Bearbeitung nicht über die Fälle aus; dafür ist in der Diskussionsrunde Zeit.',
+        ] : ['Bitte sprechen Sie bis zum 03.01.2027 mit niemandem über die Fälle, da noch andere teilnehmen.']),
+      ],
+      privacyHeading: 'Datenschutz',
+      privacy: 'Wir speichern keine Namen, sondern nur Ihren Teilnehmercode; eine Liste, die Namen und Codes verbindet, gibt es nicht. Gespeichert werden Ihre Entscheidungen, Ihre Sicherheit, die als nützlich markierten Quellen, Ihre Begründungen, Ihre Rückfragen an die KI mit den Antworten, die Bearbeitungszeit und Ihre Antworten im Fragebogen. Ton und Bild werden nicht aufgezeichnet. ' + (workshop ? 'Die Diskussionsrunde wird stichpunktartig ohne Namen protokolliert. ' : '') + 'Ihre Rückfragen werden zur Beantwortung an den Anbieter des Sprachmodells übermittelt; bitte geben Sie dort keine persönlichen Daten ein. Die Daten werden für die Seminararbeit ausgewertet, nur zusammengefasst berichtet und als Teil der Dokumentation (Code und Daten) mit der Seminararbeit abgegeben.',
+      voluntaryHeading: 'Freiwilligkeit',
+      voluntary: 'Ihre Teilnahme ist freiwillig. ' + (workshop ? '' : 'Sie hat keinen Einfluss auf Ihre Bewertung im Seminar. ') + `Sie können jederzeit ohne Angabe von Gründen abbrechen. Möchten Sie, dass Ihre bis dahin gespeicherten Angaben gelöscht werden, nennen Sie uns Ihren Teilnehmercode ${workshop ? 'vor Ort' : 'über das Seminarforum'}.`,
+      consent: 'Ich habe die Hinweise gelesen und bin mit der Teilnahme und der Speicherung meiner Angaben einverstanden.',
+    }
   },
-  en: {
-    title: 'Welcome to the workshop',
-    purposeHeading: 'What is the study about?',
-    purpose: 'In this workshop, you will test a prototype from the Digital Transformation seminar. An AI language model suggests which industry (NACE section) a company belongs to, and people review those suggestions. We want to understand how this collaboration works, which information helps you and how you handle the suggestions. We are evaluating the prototype. You do not need specialist knowledge.',
-    flowHeading: 'How the session works (about 40 minutes)',
-    flow: (total: number) => [
-      `You will review ${total} companies in sequence. On the left you will find the available information: texts, images, location details from OSM and clues. On the right you will see the AI suggestion, its explanation and its confidence score.`,
-      'Confirm the suggestion or select another section. Indicate how sure you are (1 = very unsure, 5 = very sure), explain your decision in one or two sentences and click “Save decision”.',
-      'You can ask the AI follow-up questions at any time.',
-      'You can switch between open cases. Once you save a decision, the case is closed.',
-      'A short questionnaire follows (about 6 minutes).',
-    ],
-    guideHeading: 'Instructions for reviewing cases',
-    guide: [
-      'Please use only the information in the application and do not research the cases online.',
-      'The AI suggestions may be wrong. The confidence score reflects how sure the model considers itself.',
-      'There is no time limit. Work as you would during a real review.',
-      'For technical problems, contact the workshop moderator. The moderator cannot give clues about the cases.',
-      'Please wait until everyone has finished before discussing the cases.',
-    ],
-    privacyHeading: 'Data protection',
-    privacy: 'We store your participant code and no names. We store your decisions, how sure you were, your reasons, your questions to the AI and its replies, the time spent and your questionnaire answers. Audio and video are not recorded. Your questions are sent to the language model provider for answering. Please do not enter personal data there. The data are used only for the seminar paper, analysed in aggregate and deleted after the paper is submitted on 1 February 2027.',
-    voluntaryHeading: 'Voluntary participation',
-    voluntary: 'Participation is voluntary and does not affect your seminar grade. You can end the session at any time without giving a reason. Please contact the moderator. We will delete the data collected up to that point if you request it.',
-    consent: 'I have read the information and agree to participate and to the storage of my responses.',
+  en: (variant: IntroVariant, total: number) => {
+    const workshop = variant === 'workshop'
+    return {
+      title: 'Welcome to the user study',
+      purposeHeading: 'What is the study about?',
+      purpose: 'In the Digital Transformation seminar at Frankfurt University of Applied Sciences, we are developing a prototype: an AI language model suggests which industry a company belongs to, and people review those suggestions. We want to understand how this collaboration works, which information helps you and how you handle the suggestions. We are evaluating the system, not you.' + (workshop ? '' : ' You do not need specialist knowledge.'),
+      term: '**Industry** here means the NACE section, the top level of the classification, identified by a letter (e.g. C = Manufacturing, I = Accommodation and food service activities).',
+      viewHeading: 'What you will see',
+      view: [
+        '**On the left**, the information about the company: **Web content**, texts from public sources (e.g. website, Wikipedia); **Images**, e.g. satellite images of the site; **Location details from OSM** (OpenStreetMap tags), features that describe the place on the freely accessible map OpenStreetMap.',
+        '**On the right**, the AI suggestion with its explanation and confidence score, and a field for questions to the AI.',
+      ],
+      flowHeading: 'How the session works',
+      flow: [
+        `You will review ${total} companies in sequence.`,
+        'Accept the suggested industry or select another one from the list.',
+        'Indicate how sure you are (1 = very unsure, 5 = very sure) and which sources were most useful for your decision (multiple answers possible), and explain your decision in one or two sentences. You can click “Save decision” once everything is filled in.',
+        'You can ask the AI follow-up questions at any time.',
+        'After saving, you continue with the next case. Saved decisions can no longer be changed.',
+        `A questionnaire follows after case ${total} (about 8–10 minutes).`,
+      ],
+      duration: workshop ? 'There is plenty of time for the cases and the questionnaire.' : 'Taking part takes about 45 to 60 minutes in total.',
+      guideHeading: 'Instructions for reviewing cases',
+      guide: [
+        'Please use only the information in the application and do not research the cases online.',
+        'The AI suggestions may be wrong. The confidence score reflects how sure the model considers itself.',
+        'There is no time limit. Work as you would during a real review.',
+        ...(workshop ? [
+          'If you have technical problems, the team member next to you will help. We cannot give any clues about the cases themselves.',
+          'Please do not discuss the cases while working on them; there is time for this in the discussion round.',
+        ] : ['Please do not discuss the cases with anyone before 3 January 2027, as other people are still taking part.']),
+      ],
+      privacyHeading: 'Data protection',
+      privacy: 'We store no names, only your participant code; there is no list linking names and codes. We store your decisions, how sure you were, the sources you marked as useful, your reasons, your questions to the AI and its replies, the time spent and your questionnaire answers. Audio and video are not recorded. ' + (workshop ? 'Brief notes without names are taken during the discussion round. ' : '') + 'Your questions are sent to the language model provider for answering; please do not enter personal data there. The data are analysed for the seminar paper, reported only in aggregate and submitted with the paper as part of the documentation (code and data).',
+      voluntaryHeading: 'Voluntary participation',
+      voluntary: 'Participation is voluntary. ' + (workshop ? '' : 'It does not affect your seminar grade. ') + `You can stop at any time without giving a reason. If you want the data stored up to that point to be deleted, tell us your participant code ${workshop ? 'on site' : 'via the seminar forum'}.`,
+      consent: 'I have read the information and agree to participate and to the storage of my responses.',
+    }
   },
 }
+
+export const USEFUL_SOURCES = ['web', 'map_images', 'osm', 'ai', 'chat', 'none'] as const
+export type UsefulSource = typeof USEFUL_SOURCES[number]
 
 export const TLX_SCALES = ['mental', 'physical', 'temporal', 'performance', 'effort', 'frustration'] as const
 export type TlxScale = typeof TLX_SCALES[number]
@@ -115,7 +147,7 @@ const de = {
   decided: 'entschieden',
   previous: 'Zurück',
   sources: 'Quellen',
-  website: 'Webseite',
+  website: 'Webinhalte',
   images: 'Bilder',
   tags: 'Ortsangaben aus OSM',
   tagsDescription: 'Merkmale, die den Ort in der freien Online-Karte OpenStreetMap (OSM) beschreiben.',
@@ -142,6 +174,12 @@ const de = {
   certainty: 'Wie sicher sind Sie sich?',
   certaintyLow: '1 · sehr unsicher',
   certaintyHigh: '5 · sehr sicher',
+  usefulQuestion: 'Welche Quellen waren am nützlichsten?',
+  usefulHint: 'Mehrfachauswahl möglich',
+  usefulSources: {
+    web: 'Webinhalte', map_images: 'Karten-Bilder', osm: 'Ortsangaben aus OSM', ai: 'Begründung & Konfidenz der KI',
+    chat: 'Rückfragen & Antworten des Chatbots', none: 'Keine davon',
+  } as Record<UsefulSource, string>,
   rationale: 'Ihre Begründung (für die Studie, geht nicht an die KI)',
   rationaleHint: 'Was hat Sie überzeugt?',
   save: 'Entscheidung speichern',
@@ -196,7 +234,7 @@ const en: typeof de = {
   decided: 'decided',
   previous: 'Previous',
   sources: 'Sources',
-  website: 'Website',
+  website: 'Web content',
   images: 'Images',
   tags: 'Location details from OSM',
   tagsDescription: 'Features that describe this place on the free online map OpenStreetMap (OSM).',
@@ -223,6 +261,12 @@ const en: typeof de = {
   certainty: 'How confident are you?',
   certaintyLow: '1 · very unsure',
   certaintyHigh: '5 · very confident',
+  usefulQuestion: 'Which sources were most useful?',
+  usefulHint: 'Multiple answers possible',
+  usefulSources: {
+    web: 'Web content', map_images: 'Map images', osm: 'Location details from OSM', ai: 'AI explanation & confidence',
+    chat: 'Questions to and answers from the chatbot', none: 'None of these',
+  },
   rationale: 'Your rationale (for the study, not sent to the AI)',
   rationaleHint: 'What convinced you?',
   save: 'Save decision',

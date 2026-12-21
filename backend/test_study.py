@@ -1,4 +1,6 @@
 """End-to-end test of the user study (Nutzerstudie) API against a real PostgreSQL schema."""
+import csv
+import io
 import os
 import uuid
 from pathlib import Path
@@ -202,6 +204,8 @@ def test_full_study_flow(study, monkeypatch):
 
     # Decisions need class, certainty and rationale; finishing needs all cases decided.
     assert person.post('/api/study/me/cases/1/decision', json={'final_code': 'G', 'certainty': 4, 'rationale': ' '}).status_code == 422
+    for sources in ([], ['web', 'web'], ['none', 'web'], ['unknown']):
+        assert person.post('/api/study/me/cases/1/decision', json={'final_code': 'G', 'certainty': 4, 'rationale': 'x', 'useful_sources': sources}).status_code == 422
     assert person.post('/api/study/me/finish-cases').status_code == 409
     with study.db() as c:
         order = {row['rank']: row['position'] for row in c.execute('SELECT rank, position FROM study_entries WHERE session_id=%s', (session_id,)).fetchall()}
@@ -210,7 +214,7 @@ def test_full_study_flow(study, monkeypatch):
         reference, ai = truth[position]
         # Participant accepts every suggestion except for position 1, where the wrong suggestion is detected.
         final = reference if position == 1 else ai
-        result = person.post(f'/api/study/me/cases/{rank}/decision', json={'final_code': final, 'certainty': 5 if final == reference else 2, 'rationale': 'Quellen geprüft'})
+        result = person.post(f'/api/study/me/cases/{rank}/decision', json={'final_code': final, 'certainty': 5 if final == reference else 2, 'rationale': 'Quellen geprüft', 'useful_sources': ['web', 'ai']})
         assert result.json()['decision'] == ('corrected' if final != ai else 'confirmed')
         path = f'/api/study/me/cases/{rank}'
         assert person.get(path).status_code == 409
@@ -269,7 +273,7 @@ def test_full_study_flow(study, monkeypatch):
     assert next(e for e in detail['entries'] if e['position'] == 0)['changes'] == 0
     assert [e['action'] for e in detail['events']][:3] == ['created', 'access', 'start']
     started, = [e for e in detail['events'] if e['action'] == 'start']
-    assert started['data'] == {'consent': True, 'consent_version': '2026-12-09'}
+    assert started['data'] == {'consent': True, 'consent_version': '2026-12-19', 'intro': 'pretest'}
     entries_csv = admin.get('/api/study/admin/export', params={'kind': 'entries'})
     assert entries_csv.headers['content-type'].startswith('text/csv') and 'participant_code' in entries_csv.text and entries_csv.text.count('\n') == 5
     assert 'ai_wrong_hard' in entries_csv.text
@@ -428,6 +432,8 @@ def test_existing_study_tables_are_upgraded():
             c.execute('ALTER TABLE study_sessions DROP COLUMN invite_id, DROP COLUMN access_code, DROP COLUMN questionnaire_draft')
             c.execute('ALTER TABLE study_case_sets DROP COLUMN difficulty, DROP COLUMN order_mode')
             c.execute('ALTER TABLE study_sessions DROP COLUMN order_index')
+            c.execute('ALTER TABLE study_case_sets DROP COLUMN intro')
+            c.execute('ALTER TABLE study_entries DROP COLUMN useful_sources')
             c.execute('DROP TABLE study_invites')
             study_api._schema_ready = False
             study_api.ensure_schema(c)
@@ -457,3 +463,40 @@ def test_williams_design_is_balanced():
         assert len(follows) == n * (n - 1) and len(set(follows.values())) == 1
     assert study_api.balanced_order(list('ABCD'), 'P02', 0) == (['B', 'C', 'A', 'D'], 1)
     assert study_api.balanced_order(list('ABCD'), 'TEST', 6)[1] == 2
+
+
+def test_case_pairs_follow_the_study_design():
+    import study_api
+    cases = [727, 585, 758, 219, 169, 176, 326, 230]
+    # Table 4 of the study design (19.12.2026).
+    expected = [
+        [727, 219, 326, 176, 585, 758, 230, 169], [219, 169, 585, 326, 758, 176, 727, 230],
+        [169, 230, 758, 585, 176, 326, 219, 727], [230, 727, 176, 758, 326, 585, 169, 219],
+        [585, 758, 230, 169, 727, 219, 326, 176], [758, 176, 727, 230, 219, 169, 585, 326],
+        [176, 326, 219, 727, 169, 230, 758, 585], [326, 585, 169, 219, 230, 727, 176, 758],
+    ]
+    assert [study_api.balanced_order(cases, f'P{i:02d}', 0, 'paired')[0] for i in range(1, 9)] == expected
+    assert study_api.balanced_order(cases, 'P09', 0, 'paired') == (expected[0], 0)
+
+
+def test_workshop_case_set(study):
+    admin = TestClient(main.app, headers=ORIGIN)
+    person = TestClient(main.app, headers=ORIGIN)
+    body = {'name': 'Workshop', 'run_id': str(study.run_id), 'positions': [0, 1, 2, 3], 'order_mode': 'paired', 'intro': 'workshop'}
+    assert admin.post('/api/study/admin/case-sets', json={**body, 'positions': [0, 1, 2]}).status_code == 422
+    case_set = admin.post('/api/study/admin/case-sets', json=body).json()
+    assert (case_set['order_mode'], case_set['intro']) == ('paired', 'workshop')
+    assert admin.post(f"/api/study/admin/case-sets/{case_set['id']}/copy").json()['intro'] == 'workshop'
+    created = admin.post('/api/study/admin/sessions', json={'case_set_id': case_set['id'], 'participant_code': 'P01'}).json()
+    person.post('/api/study/access', json={'code': created['access_code']})
+    assert person.get('/api/study/me').json()['intro'] == 'workshop'
+    person.post('/api/study/me/start', json={'consent': True})
+    assert [item['name'] for item in person.get('/api/study/me').json()['cases']] == ['Firma 0', 'Firma 3', 'Firma 1', 'Firma 2']
+    # A page opened before the update does not send the new field yet.
+    decision = {'final_code': 'G', 'certainty': 4, 'rationale': 'x'}
+    assert person.post('/api/study/me/cases/1/decision', json=decision).status_code == 200
+    assert person.post('/api/study/me/cases/2/decision', json={**decision, 'useful_sources': ['none']}).status_code == 200
+    entries = admin.get(f"/api/study/admin/sessions/{created['id']}").json()['entries']
+    assert [item['useful_sources'] for item in entries] == [None, ['none'], None, None]
+    exported = list(csv.DictReader(io.StringIO(admin.get('/api/study/admin/export?kind=entries&all_sessions=true').text.lstrip('\ufeff'))))
+    assert [row['useful_sources'] for row in exported] == ['', 'none', '', '']
