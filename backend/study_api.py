@@ -59,7 +59,8 @@ def ensure_schema(connection):
     # Columns added after the first release; when any is missing the idempotent DDL runs once.
     required = [('study_sessions', 'invite_id'), ('study_case_sets', 'difficulty'), ('study_case_sets', 'order_mode'),
                 ('study_sessions', 'order_index'), ('study_sessions', 'questionnaire_draft'),
-                ('study_sessions', 'name'), ('study_invites', 'name')]
+                ('study_sessions', 'name'), ('study_invites', 'name'), ('study_case_sets', 'intro'),
+                ('study_entries', 'useful_sources')]
     present = {(row['table_name'], row['column_name']) for row in connection.execute(
         "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name LIKE 'study_%%'").fetchall()}
     tables = connection.execute("SELECT to_regclass('study_access_tokens') IS NOT NULL AND to_regclass('study_invites') IS NOT NULL "
@@ -215,7 +216,8 @@ def me(connection: StudyDB, session=Depends(participant)):
         'SELECT e.rank, i.name, e.final_code IS NOT NULL AS decided FROM study_entries e '
         'JOIN classification_run_items i ON i.run_id=%s AND i.position=e.position WHERE e.session_id=%s ORDER BY e.rank',
         (session['run_id'], session['id'])).fetchall()
-    state = {'participant_code': session['participant_code'], 'language': session['language'], 'status': session['status'],
+    intro = connection.execute('SELECT intro FROM study_case_sets WHERE id=%s', (session['case_set_id'],)).fetchone()['intro']
+    state = {'participant_code': session['participant_code'], 'language': session['language'], 'status': session['status'], 'intro': intro,
              'cases': entries if session['status'] != 'created' else [], 'total': len(entries)}
     if session['status'] == 'questionnaire':
         state['questionnaire_draft'] = session['questionnaire_draft']
@@ -232,7 +234,8 @@ def start(data: StudyStart, connection: StudyDB, session=Depends(participant)):
     row = locked_session(connection, session, allowed=('created', 'running'))
     if row['status'] == 'created':
         connection.execute("UPDATE study_sessions SET status='running', started_at=now() WHERE id=%s", (row['id'],))
-        log_event(connection, row['id'], 'start', data={'consent': data.consent, 'consent_version': '2026-12-09'})
+        intro = connection.execute('SELECT intro FROM study_case_sets WHERE id=%s', (row['case_set_id'],)).fetchone()['intro']
+        log_event(connection, row['id'], 'start', data={'consent': data.consent, 'consent_version': '2026-12-19', 'intro': intro})
     return {'ok': True}
 
 
@@ -260,7 +263,7 @@ def case(rank: int, connection: StudyDB, session=Depends(participant)):
                'explanation': prediction.get('explanation') or '', 'evidence': prediction.get('evidence') or [],
                'uncertainty': prediction.get('uncertainty') or ''},
         'entry': {'decision': entry['decision'], 'final_code': entry['final_code'], 'certainty': entry['certainty'],
-                  'rationale': entry['rationale'], 'messages': [
+                  'useful_sources': entry['useful_sources'], 'rationale': entry['rationale'], 'messages': [
                       {'question': m['question'], 'answer': m['answer'], 'fallback': m.get('fallback')} for m in entry['messages']
                   ]},
     }
@@ -351,11 +354,23 @@ def event(data: Event, connection: StudyDB, session=Depends(participant)):
     return {'ok': True}
 
 
+UsefulSource = Literal['web', 'map_images', 'osm', 'ai', 'chat', 'none']
+
+
 class Decision(BaseModel):
     model_config = ConfigDict(extra='forbid')
     final_code: str = Field(pattern='^[A-U]$')
     certainty: int = Field(ge=1, le=5)
     rationale: str = Field(min_length=1, max_length=5000, pattern=r'\S')
+    # The form requires an answer. Pages opened before the question was added can still save without it.
+    useful_sources: list[UsefulSource] | None = Field(default=None, min_length=1)
+
+    @field_validator('useful_sources')
+    @classmethod
+    def check_sources(cls, value):
+        if value and (len(set(value)) != len(value) or ('none' in value and len(value) > 1)):
+            raise ValueError('invalid source selection')
+        return value
 
 
 @app.post('/api/study/me/cases/{rank}/decision', dependencies=[Depends(origin_check)])
@@ -367,11 +382,12 @@ def decide(rank: int, data: Decision, connection: StudyDB, session=Depends(parti
         close_interval(connection, row)
     decision = 'confirmed' if data.final_code == ai_code(result) else 'corrected'
     connection.execute(
-        'UPDATE study_entries SET decision=%s, final_code=%s, certainty=%s, rationale=%s, '
+        'UPDATE study_entries SET decision=%s, final_code=%s, certainty=%s, rationale=%s, useful_sources=%s, '
         'first_saved_at=COALESCE(first_saved_at, now()), last_saved_at=now() WHERE session_id=%s AND position=%s',
-        (decision, data.final_code, data.certainty, data.rationale.strip(), row['id'], entry['position']))
+        (decision, data.final_code, data.certainty, data.rationale.strip(), data.useful_sources, row['id'], entry['position']))
     log_event(connection, row['id'], 'save', entry['position'],
-              {'rank': rank, 'decision': decision, 'final_code': data.final_code, 'certainty': data.certainty, 'rationale': data.rationale.strip()})
+              {'rank': rank, 'decision': decision, 'final_code': data.final_code, 'certainty': data.certainty,
+               'useful_sources': data.useful_sources, 'rationale': data.rationale.strip()})
     return {'ok': True, 'decision': decision}
 
 
@@ -529,7 +545,8 @@ def candidates(run_id: uuid.UUID, connection: StudyDB):
 
 
 Difficulty = dict[str, Literal['easy', 'hard']]
-OrderMode = Literal['random', 'balanced']
+OrderMode = Literal['random', 'balanced', 'paired']
+IntroVariant = Literal['pretest', 'workshop']
 
 
 def williams(n):
@@ -549,9 +566,20 @@ def williams(n):
     return rows if n % 2 == 0 else rows + [list(reversed(row)) for row in rows]
 
 
-def balanced_order(positions, participant_code, fallback_index):
+def paired(n):
+    """Rotation for case pairs (0, 1), (2, 3) …, as lists of indices.
+
+    The pairs follow a Williams design. The first half shows one case of every pair, the second half the other one in
+    the same pair order, so the cases of a pair are always n/2 positions apart. First and second case of the pairs
+    alternate. A second block repeats the pair orders with swapped cases.
+    """
+    return [[2 * pair + (row + column + half + block) % 2 for half in range(2) for column, pair in enumerate(order)]
+            for block in range(2) for row, order in enumerate(williams(n // 2))]
+
+
+def balanced_order(positions, participant_code, fallback_index, mode='balanced'):
     """Sequence for a participant: P01 gets sequence 1, P02 sequence 2 …, starting again after the last sequence."""
-    sequences = williams(len(positions))
+    sequences = (paired if mode == 'paired' else williams)(len(positions))
     match = re.search(r'(\d+)', participant_code)
     index = ((int(match.group(1)) - 1) if match and int(match.group(1)) > 0 else fallback_index) % len(sequences)
     return [positions[i] for i in sequences[index]], index
@@ -570,6 +598,8 @@ class CaseSet(CaseSetDetails):
     # Difficulty per case (position as key): second factor of the 2x2 design next to LLM correct/wrong.
     difficulty: Difficulty = Field(default_factory=dict)
     order_mode: OrderMode = 'random'
+    # Welcome text shown before the start: pretest with fellow students or workshop with experts.
+    intro: IntroVariant = 'pretest'
 
 
 class CaseDifficulty(BaseModel):
@@ -593,6 +623,11 @@ def validate_positions(connection, run_id, positions):
         raise HTTPException(422, 'Es können nur abgeschlossene Fälle des gewählten Laufs ausgewählt werden.')
 
 
+def validate_order(data):
+    if data.order_mode == 'paired' and (len(data.positions) < 4 or len(data.positions) % 2):
+        raise HTTPException(422, 'Fallpaare brauchen eine gerade Anzahl von mindestens 4 Fällen.')
+
+
 def case_set_locked(connection, case_set_id):
     """Freeze case selection once a regular test run exists."""
     return bool(connection.execute("SELECT 1 FROM study_sessions WHERE case_set_id=%s AND NOT pilot AND status <> 'aborted' LIMIT 1",
@@ -614,11 +649,12 @@ def create_case_set(data: CaseSet, connection: StudyDB, user=Depends(admin_user)
     if not connection.execute('SELECT 1 FROM classification_runs WHERE id=%s', (data.run_id,)).fetchone():
         raise HTTPException(404, 'Lauf nicht gefunden.')
     validate_positions(connection, data.run_id, data.positions)
+    validate_order(data)
     difficulty = clean_difficulty(data.positions, data.difficulty)
     prepare_cases(connection, data.run_id, data.positions)
-    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,order_mode,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,order_mode,intro,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                               (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
-                               difficulty, data.order_mode, user['id'])).fetchone()
+                               difficulty, data.order_mode, data.intro, user['id'])).fetchone()
 
 
 @app.put('/api/study/admin/case-sets/{case_set_id}', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -631,11 +667,12 @@ def update_case_set(case_set_id: int, data: CaseSet, connection: StudyDB):
     if data.run_id != current['run_id'] and connection.execute('SELECT 1 FROM study_sessions WHERE case_set_id=%s', (case_set_id,)).fetchone():
         raise HTTPException(409, 'Der Lauf kann nach dem Anlegen von Testläufen nicht mehr gewechselt werden. Bitte ein neues Fallset anlegen.')
     validate_positions(connection, data.run_id, data.positions)
+    validate_order(data)
     difficulty = clean_difficulty(data.positions, data.difficulty)
     prepare_cases(connection, data.run_id, data.positions)
-    return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, difficulty=%s, order_mode=%s, updated_at=now() WHERE id=%s RETURNING *',
+    return connection.execute('UPDATE study_case_sets SET name=%s, run_id=%s, positions=%s, threshold=%s, note=%s, difficulty=%s, order_mode=%s, intro=%s, updated_at=now() WHERE id=%s RETURNING *',
                               (data.name.strip(), data.run_id, data.positions, data.threshold, data.note.strip(),
-                               difficulty, data.order_mode, case_set_id)).fetchone()
+                               difficulty, data.order_mode, data.intro, case_set_id)).fetchone()
 
 
 @app.put('/api/study/admin/case-sets/{case_set_id}/details', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -664,9 +701,9 @@ def copy_case_set(case_set_id: int, connection: StudyDB, user=Depends(admin_user
         raise HTTPException(404, 'Fallset nicht gefunden.')
     prepare_cases(connection, current['run_id'], current['positions'])
     name = (current['name'][:142] + ' (Kopie)')
-    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,order_mode,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
+    return connection.execute('INSERT INTO study_case_sets(name,run_id,positions,threshold,note,difficulty,order_mode,intro,created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *',
                               (name, current['run_id'], current['positions'], current['threshold'], current['note'], Jsonb(current['difficulty']),
-                               current['order_mode'], user['id'])).fetchone()
+                               current['order_mode'], current['intro'], user['id'])).fetchone()
 
 
 @app.delete('/api/study/admin/case-sets/{case_set_id}', dependencies=[Depends(origin_check), Depends(admin_user)])
@@ -719,9 +756,9 @@ def add_session(connection, case_set_id, participant_code, language, created_by,
     if invite_id is None:
         prepare_cases(connection, case_set['run_id'], case_set['positions'])
     order_index = None
-    if case_set['order_mode'] == 'balanced':
+    if case_set['order_mode'] != 'random':
         existing = connection.execute('SELECT count(*) AS n FROM study_sessions WHERE case_set_id=%s AND NOT pilot', (case_set_id,)).fetchone()['n']
-        order, order_index = balanced_order(list(case_set['positions']), participant_code, existing)
+        order, order_index = balanced_order(list(case_set['positions']), participant_code, existing, case_set['order_mode'])
     else:
         order = list(case_set['positions'])
         secrets.SystemRandom().shuffle(order)
@@ -849,7 +886,7 @@ def delete_invite(invite_id: int, connection: StudyDB):
 def entry_rows(connection, where='TRUE', params=()):
     rows = connection.execute(
         'SELECT s.id AS session_id, s.participant_code, s.pilot, s.status, s.case_set_id, e.position, e.rank, i.name, i.reference, i.result, '
-        'e.decision, e.final_code, e.certainty, e.rationale, e.active_ms, e.visits, jsonb_array_length(e.messages) AS chats, e.messages, '
+        'e.decision, e.final_code, e.certainty, e.useful_sources, e.rationale, e.active_ms, e.visits, jsonb_array_length(e.messages) AS chats, e.messages, '
         'e.first_shown_at, e.first_saved_at, e.last_saved_at, '
         "(SELECT count(*) FROM study_events v WHERE v.session_id=e.session_id AND v.position=e.position AND v.action='save') AS saves, "
         "(SELECT c.difficulty ->> e.position::text FROM study_case_sets c WHERE c.id=s.case_set_id) AS difficulty "
@@ -925,7 +962,7 @@ def evaluation(connection: StudyDB, case_set_id: int | None = None):
 ENTRY_COLUMNS = ['participant_code', 'pilot', 'session_id', 'case_set_id', 'rank', 'position', 'name', 'reference', 'ai_code', 'ai_correct',
                  'difficulty', 'cell', 'confidence',
                  'decision', 'final_code', 'correct', 'outcome', 'certainty', 'certainty_normalized', 'active_seconds', 'visits', 'chats',
-                 'changes', 'rationale', 'first_shown_at', 'first_saved_at', 'last_saved_at']
+                 'changes', 'useful_sources', 'rationale', 'first_shown_at', 'first_saved_at', 'last_saved_at']
 NEW_QUESTIONNAIRE_FIELDS = {
     'collaboration': tuple(key for key in Collaboration.model_fields if key != 'usability'),
     # Retain export columns for questionnaires submitted before the workshop.
@@ -962,6 +999,7 @@ def export(connection: StudyDB, kind: Literal['json', 'entries', 'questionnaires
             row['cell'] = study_evaluation.cell(row)
             row['certainty_normalized'] = study_evaluation.certainty_normalized(row['certainty'])
             row['active_seconds'] = row['active_ms'] / 1000
+            row['useful_sources'] = ';'.join(row['useful_sources'] or [])
         return csv_response(ENTRY_COLUMNS, entries, 'nutzerstudie-entscheidungen.csv')
     if kind == 'questionnaires':
         for row in questionnaires:

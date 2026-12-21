@@ -173,6 +173,9 @@ CREATE TABLE IF NOT EXISTS study_sessions (
 );
 ALTER TABLE study_case_sets ADD COLUMN IF NOT EXISTS difficulty jsonb NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE study_case_sets ADD COLUMN IF NOT EXISTS order_mode text NOT NULL DEFAULT 'random' CHECK (order_mode IN ('random', 'balanced'));
+ALTER TABLE study_case_sets DROP CONSTRAINT IF EXISTS study_case_sets_order_mode_check;
+ALTER TABLE study_case_sets ADD CONSTRAINT study_case_sets_order_mode_check CHECK (order_mode IN ('random', 'balanced', 'paired'));
+ALTER TABLE study_case_sets ADD COLUMN IF NOT EXISTS intro text NOT NULL DEFAULT 'pretest' CHECK (intro IN ('pretest', 'workshop'));
 ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS order_index integer;
 ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS access_code text;
 ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS questionnaire_draft jsonb NOT NULL DEFAULT '{}'::jsonb;
@@ -196,6 +199,8 @@ CREATE TABLE IF NOT EXISTS study_entries (
     last_saved_at timestamptz,
     PRIMARY KEY (session_id, position)
 );
+-- NULL: decided before the question about the most useful sources was added.
+ALTER TABLE study_entries ADD COLUMN IF NOT EXISTS useful_sources text[];
 CREATE TABLE IF NOT EXISTS study_events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     session_id uuid NOT NULL REFERENCES study_sessions(id) ON DELETE CASCADE,

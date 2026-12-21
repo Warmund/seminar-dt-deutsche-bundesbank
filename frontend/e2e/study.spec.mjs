@@ -13,12 +13,13 @@ test('a participant opens an invitation and saves a study decision', async ({ pa
   await page.goto(`/#study/?${new URLSearchParams({ code })}`)
   await expect(page.getByRole('textbox')).toHaveValue(code)
   await page.getByRole('button', { name: 'Weiter' }).click()
-  await expect(page.getByText('Willkommen zum Workshop')).toBeVisible()
+  await expect(page.getByText('Willkommen zur Nutzerstudie')).toBeVisible()
+  await expect(page.getByText('Insgesamt dauert die Teilnahme etwa 45 bis 60 Minuten.')).toBeVisible()
   await page.getByRole('checkbox').check()
   await page.getByRole('button', { name: 'Studie starten' }).click()
 
   await expect(page.getByRole('heading', { name: 'E2E-Beispielbetrieb' })).toBeVisible()
-  await expect(page.getByRole('tab', { name: 'Webseite', selected: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Webinhalte', selected: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: /Texte|Textfeld aufbereitet/ })).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 4, name: 'Wir verkaufen Waren im Einzelhandel.', exact: true })).toBeVisible()
   await expect(page.getByText(/DeepSeek|Uni Mainz/)).toHaveCount(0)
@@ -28,7 +29,14 @@ test('a participant opens an invitation and saves a study decision', async ({ pa
   await page.getByRole('radiogroup', { name: 'Wie sicher sind Sie sich?' }).getByRole('radio', { name: '4', exact: true }).click()
   const rationale = page.getByLabel('Ihre Begründung', { exact: false })
   await rationale.fill('Der Betrieb verkauft Waren im Einzelhandel.')
-  await page.getByRole('button', { name: 'Entscheidung speichern' }).click()
+  const save = page.getByRole('button', { name: 'Entscheidung speichern' })
+  await expect(save).toBeDisabled()
+  await page.getByRole('checkbox', { name: 'Webinhalte' }).check()
+  await page.getByRole('checkbox', { name: 'Keine davon' }).check()
+  await expect(page.getByRole('checkbox', { name: 'Webinhalte' })).not.toBeChecked()
+  await page.getByRole('checkbox', { name: 'Webinhalte' }).check()
+  await expect(page.getByRole('checkbox', { name: 'Keine davon' })).not.toBeChecked()
+  await save.click()
   await expect(page.getByText('Alle Fälle sind entschieden.')).toBeVisible()
 
   await page.reload()
@@ -50,6 +58,15 @@ async function mockStudy(page, tags, messages = []) {
     entry: { final_code: null, certainty: null, rationale: '', messages },
   } }))
 }
+
+test('Workshop-Teilnehmende sehen den Workshop-Text', async ({ page }) => {
+  await page.route('**/api/study/me', route => route.fulfill({ json: {
+    participant_code: 'P01', language: 'de', status: 'created', intro: 'workshop', total: 8, cases: [],
+  } }))
+  await page.goto('/#study/')
+  await expect(page.getByText('Bei technischen Problemen hilft Ihnen das Teammitglied neben Ihnen.', { exact: false })).toBeVisible()
+  await expect(page.getByText(/03\.01\.2027|Fachwissen|Seminarforum/)).toHaveCount(0)
+})
 
 test('Bei Wiederaufnahme bleiben gespeicherte Fälle gesperrt', async ({ page }) => {
   await mockStudy(page, {})

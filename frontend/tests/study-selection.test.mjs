@@ -53,6 +53,16 @@ test('summary compares the selection with the run below the threshold', () => {
   assert.deepEqual(summary.sections, ['A', 'B', 'F'])
 })
 
+test('case pairs match the backend and stay half a session apart', () => {
+  const rows = selection.paired(8)
+  assert.deepEqual(rows[0], [0, 3, 6, 5, 1, 2, 7, 4])
+  assert.deepEqual(rows[7], [6, 1, 4, 3, 7, 0, 5, 2])
+  for (const row of rows) {
+    assert.equal(new Set(row).size, 8)
+    row.slice(0, 4).forEach((item, index) => assert.equal(item >> 1, row[index + 4] >> 1))
+  }
+})
+
 test('williams design matches the backend and is balanced', () => {
   assert.deepEqual(selection.williams(8)[0], [0, 1, 7, 2, 6, 3, 5, 4])
   assert.deepEqual(selection.williams(8)[1], [1, 2, 0, 3, 7, 4, 6, 5])

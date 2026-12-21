@@ -121,3 +121,11 @@ export function williams(n: number): number[][] {
   const rows = Array.from({ length: n }, (_, shift) => first.map(value => (value + shift) % n))
   return n % 2 === 0 ? rows : [...rows, ...rows.map(row => [...row].reverse())]
 }
+
+// Rotation for case pairs (0, 1), (2, 3) …, identical to backend/study_api.paired: the cases of a pair are always
+// half a session apart, and the first and second case of the pairs alternate.
+export function paired(n: number): number[][] {
+  const orders = williams(Math.floor(n / 2))
+  return [0, 1].flatMap(block => orders.map((order, row) =>
+    [0, 1].flatMap(half => order.map((pair, column) => 2 * pair + (row + column + half + block) % 2))))
+}
